@@ -65,6 +65,47 @@ class ProntuarioRegistro {
         return (int) $this->conn->lastInsertId();
     }
 
+    public function getById($id) {
+        try {
+            $stmt = $this->conn->prepare(
+                "SELECT id, aluno_id, user_type_id, data_registro, hora_registro, descricao, registrado_por, created_at
+                 FROM prontuario_registros
+                 WHERE id = :id
+                 LIMIT 1"
+            );
+            $stmt->bindValue(':id', (int) $id, PDO::PARAM_INT);
+            $stmt->execute();
+            $row = $stmt->fetch();
+            return $row ?: null;
+        } catch (PDOException $e) {
+            return null;
+        }
+    }
+
+    /**
+     * Corrige data/hora/descrição de um registro do prontuário.
+     * Só atualiza se o registro for do aluno e do tipo de usuário informados.
+     */
+    public function atualizar($id, $aluno_id, $user_type_id, $data_registro, $hora_registro, $descricao) {
+        $this->garantirTabelas();
+        $stmt = $this->conn->prepare(
+            "UPDATE prontuario_registros
+             SET data_registro = :data_registro,
+                 hora_registro = :hora_registro,
+                 descricao = :descricao
+             WHERE id = :id
+               AND aluno_id = :aluno_id
+               AND user_type_id = :user_type_id"
+        );
+        $stmt->bindValue(':id', (int) $id, PDO::PARAM_INT);
+        $stmt->bindValue(':aluno_id', (int) $aluno_id, PDO::PARAM_INT);
+        $stmt->bindValue(':user_type_id', (int) $user_type_id, PDO::PARAM_INT);
+        $stmt->bindValue(':data_registro', $data_registro);
+        $stmt->bindValue(':hora_registro', $hora_registro !== '' ? $hora_registro : null);
+        $stmt->bindValue(':descricao', $descricao);
+        return $stmt->execute() && $stmt->rowCount() > 0;
+    }
+
     public function getPorAluno($aluno_id, $user_type_id, $ano) {
         try {
             $stmt = $this->conn->prepare("SELECT r.id, r.data_registro, r.hora_registro, r.descricao, r.created_at,

@@ -55,6 +55,16 @@ $registro_prontuario = new ProntuarioRegistro($db);
 $pode_registrar = ($user->isAdmin() || $user->isNivel0() || $user->isNivel1() || $user->isNivel2())
     && $registro_prontuario->tipoUsuarioTemProntuario($user_type_id);
 
+$redirProntuario = static function ($aluno_id, $ano, $voltar_params) {
+    $url = 'prontuario.php?aluno_id=' . urlencode($aluno_id)
+        . '&filtro_ano=' . urlencode($ano !== null && $ano !== '' ? $ano : ($_GET['filtro_ano'] ?? ''));
+    if (!empty($voltar_params)) {
+        $url .= '&' . implode('&', $voltar_params);
+    }
+    header('Location: ' . $url);
+    exit;
+};
+
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'novo_registro') {
     $data_registro = $_POST['data_registro'] ?? '';
     $hora_registro = $_POST['hora_registro'] ?? '';
@@ -84,11 +94,81 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'novo_
         }
     }
 
-    $url = 'prontuario.php?aluno_id=' . urlencode($aluno_id)
-        . '&filtro_ano=' . urlencode($ano_redirecionar ?? ($_GET['filtro_ano'] ?? ''));
-    if (!empty($voltar_params)) $url .= '&' . implode('&', $voltar_params);
-    header('Location: ' . $url);
-    exit;
+    $redirProntuario($aluno_id, $ano_redirecionar ?? ($_GET['filtro_ano'] ?? ''), $voltar_params);
+}
+
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'editar_registro') {
+    $registro_id = (int) ($_POST['registro_id'] ?? 0);
+    $data_registro = $_POST['data_registro'] ?? '';
+    $hora_registro = $_POST['hora_registro'] ?? '';
+    $descricao = trim($_POST['descricao'] ?? '');
+    $data_valida = DateTime::createFromFormat('!Y-m-d', $data_registro);
+    $hora_valida = $hora_registro === '' || preg_match('/^([01]\d|2[0-3]):[0-5]\d$/', $hora_registro);
+    $ano_redirecionar = null;
+
+    if (!$pode_registrar) {
+        $_SESSION['error'] = 'Você não tem permissão para corrigir este prontuário.';
+    } elseif ($registro_id < 1 || !$data_valida || $data_valida->format('Y-m-d') !== $data_registro || !$hora_valida || $descricao === '') {
+        $_SESSION['error'] = 'Informe uma data válida e a descrição do registro.';
+    } elseif ($registro_prontuario->atualizar($registro_id, $aluno_id, $user_type_id, $data_registro, $hora_registro, $descricao)) {
+        $erros_anexos = [];
+        if (!empty($_FILES['anexos'])) {
+            $registro_prontuario->salvarAnexos($registro_id, $_FILES['anexos'], $erros_anexos);
+        }
+        $_SESSION['success'] = 'Registro do prontuário corrigido.';
+        if (!empty($erros_anexos)) {
+            $_SESSION['error'] = implode(' ', $erros_anexos);
+        }
+        $ano_redirecionar = $data_valida->format('Y');
+    } else {
+        $_SESSION['error'] = 'Não foi possível corrigir o registro.';
+    }
+
+    $redirProntuario($aluno_id, $ano_redirecionar ?? ($_GET['filtro_ano'] ?? ''), $voltar_params);
+}
+
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'editar_prontuario_evento') {
+    $evento_id = (int) ($_POST['evento_id'] ?? 0);
+    $texto_prontuario = trim($_POST['prontuario'] ?? '');
+    $ano_redirecionar = $_GET['filtro_ano'] ?? '';
+
+    if (!$pode_registrar) {
+        $_SESSION['error'] = 'Você não tem permissão para corrigir este prontuário.';
+    } elseif ($evento_id < 1) {
+        $_SESSION['error'] = 'Evento inválido.';
+    } else {
+        $stmt = $db->prepare(
+            "SELECT e.id, e.data_evento, e.aluno_id, te.prontuario_user_type_id
+             FROM eventos e
+             INNER JOIN tipos_eventos te ON te.id = e.tipo_evento_id
+             WHERE e.id = :id
+             LIMIT 1"
+        );
+        $stmt->bindValue(':id', $evento_id, PDO::PARAM_INT);
+        $stmt->execute();
+        $ev_row = $stmt->fetch();
+        $tipo_ok = $ev_row
+            && (int) $ev_row['aluno_id'] === (int) $aluno_id
+            && !empty($ev_row['prontuario_user_type_id'])
+            && (string) $ev_row['prontuario_user_type_id'] === (string) $user_type_id;
+
+        if (!$tipo_ok) {
+            $_SESSION['error'] = 'Não foi possível corrigir a descrição deste atendimento.';
+        } else {
+            $upd = $db->prepare("UPDATE eventos SET prontuario = :prontuario WHERE id = :id AND aluno_id = :aluno_id");
+            $upd->bindValue(':prontuario', $texto_prontuario);
+            $upd->bindValue(':id', $evento_id, PDO::PARAM_INT);
+            $upd->bindValue(':aluno_id', (int) $aluno_id, PDO::PARAM_INT);
+            if ($upd->execute()) {
+                $_SESSION['success'] = 'Descrição do prontuário corrigida.';
+                $ano_redirecionar = date('Y', strtotime($ev_row['data_evento']));
+            } else {
+                $_SESSION['error'] = 'Erro ao salvar a correção.';
+            }
+        }
+    }
+
+    $redirProntuario($aluno_id, $ano_redirecionar, $voltar_params);
 }
 
 $mensagem_sucesso = $_SESSION['success'] ?? '';
@@ -140,9 +220,8 @@ $stmt->bindParam(':user_type_id', $user_type_id);
 $stmt->bindParam(':filtro_ano', $filtro_ano);
 $stmt->execute();
 $eventos_prontuario = $stmt->fetchAll();
-if ($user->isNivel2()) {
-    $eventos_prontuario = ocultarDetalhesEventosAlheios($eventos_prontuario, $_SESSION['user_id'] ?? null);
-}
+// No prontuário do próprio grupo, todos os membros veem e podem corrigir
+// descrições/anexos (não se aplica a ocultação de detalhes entre colegas).
 $anexos_por_evento = [];
 if (!empty($eventos_prontuario)) {
     $evento_ids = array_column($eventos_prontuario, 'id');
@@ -155,14 +234,6 @@ if (!empty($eventos_prontuario)) {
     $rows = $stmt->fetchAll();
     foreach ($rows as $row) {
         $anexos_por_evento[$row['evento_id']][] = $row;
-    }
-    if ($user->isNivel2()) {
-        $viewer_id = (int) ($_SESSION['user_id'] ?? 0);
-        foreach ($eventos_prontuario as $ev) {
-            if ((int) ($ev['registrado_por'] ?? 0) !== $viewer_id) {
-                unset($anexos_por_evento[$ev['id']]);
-            }
-        }
     }
 }
 
@@ -354,9 +425,44 @@ require_once 'includes/header.php';
                                     </span>
                                 <?php endif; ?>
                             </div>
-                            <small class="text-muted">
-                                Registrado por: <?php echo htmlspecialchars($ev['registrado_por_nome'] ?? '-'); ?>
-                            </small>
+                            <div class="d-flex align-items-center gap-2">
+                                <small class="text-muted">
+                                    Registrado por: <?php echo htmlspecialchars($ev['registrado_por_nome'] ?? '-'); ?>
+                                </small>
+                                <?php if ($pode_registrar && $item['origem'] === 'registro'): ?>
+                                <?php
+                                $payload_registro = htmlspecialchars(json_encode([
+                                    'id' => (int) $ev['id'],
+                                    'data' => $ev['data_registro'] ?? $item['data'],
+                                    'hora' => !empty($ev['hora_registro']) ? substr((string) $ev['hora_registro'], 0, 5) : '',
+                                    'descricao' => $ev['descricao'] ?? '',
+                                ], JSON_UNESCAPED_UNICODE), ENT_QUOTES, 'UTF-8');
+                                ?>
+                                <button type="button"
+                                        class="btn btn-sm btn-outline-primary no-print btn-editar-registro-prontuario"
+                                        title="Corrigir registro"
+                                        data-bs-toggle="modal"
+                                        data-bs-target="#modalEditarRegistroProntuario"
+                                        data-payload="<?php echo $payload_registro; ?>">
+                                    <i class="bi bi-pencil"></i>
+                                </button>
+                                <?php elseif ($pode_registrar && $item['origem'] === 'evento'): ?>
+                                <?php
+                                $payload_evento = htmlspecialchars(json_encode([
+                                    'id' => (int) $ev['id'],
+                                    'prontuario' => $ev['prontuario'] ?? '',
+                                ], JSON_UNESCAPED_UNICODE), ENT_QUOTES, 'UTF-8');
+                                ?>
+                                <button type="button"
+                                        class="btn btn-sm btn-outline-primary no-print btn-editar-prontuario-evento"
+                                        title="Corrigir descrição do prontuário"
+                                        data-bs-toggle="modal"
+                                        data-bs-target="#modalEditarProntuarioEvento"
+                                        data-payload="<?php echo $payload_evento; ?>">
+                                    <i class="bi bi-pencil"></i>
+                                </button>
+                                <?php endif; ?>
+                            </div>
                         </div>
                         <div class="card-body">
                             <?php if ($item['origem'] === 'registro'): ?>
@@ -393,6 +499,8 @@ require_once 'includes/header.php';
                             <div class="p-3 bg-light rounded">
                                 <?php echo nl2br(htmlspecialchars($ev['prontuario'])); ?>
                             </div>
+                            <?php elseif ($pode_registrar): ?>
+                            <div class="text-muted small">Sem descrição de prontuário.</div>
                             <?php endif; ?>
                             <?php if (!empty($anexos_por_evento[$ev['id']])): ?>
                             <div class="mt-3">
@@ -463,6 +571,101 @@ require_once 'includes/header.php';
         </form>
     </div>
 </div>
+
+<div class="modal fade" id="modalEditarRegistroProntuario" tabindex="-1" aria-labelledby="modalEditarRegistroProntuarioLabel" aria-hidden="true">
+    <div class="modal-dialog modal-lg">
+        <form method="POST" action="" enctype="multipart/form-data" class="modal-content">
+            <input type="hidden" name="action" value="editar_registro">
+            <input type="hidden" name="registro_id" id="editar_registro_id" value="">
+            <div class="modal-header">
+                <h5 class="modal-title" id="modalEditarRegistroProntuarioLabel">
+                    <i class="bi bi-pencil"></i> Corrigir registro do prontuário
+                </h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Fechar"></button>
+            </div>
+            <div class="modal-body">
+                <div class="row g-3 mb-3">
+                    <div class="col-sm-6">
+                        <label for="editar_registro_data" class="form-label">Data *</label>
+                        <input type="date" class="form-control" id="editar_registro_data" name="data_registro" required>
+                    </div>
+                    <div class="col-sm-6">
+                        <label for="editar_registro_hora" class="form-label">Hora</label>
+                        <input type="time" class="form-control" id="editar_registro_hora" name="hora_registro">
+                    </div>
+                </div>
+                <div class="mb-3">
+                    <label for="editar_registro_descricao" class="form-label">Descrição *</label>
+                    <textarea class="form-control" id="editar_registro_descricao" name="descricao" rows="8" required></textarea>
+                </div>
+                <div>
+                    <label for="editar_registro_anexos" class="form-label">Anexar arquivos (opcional)</label>
+                    <input type="file" class="form-control" id="editar_registro_anexos" name="anexos[]" multiple
+                           accept=".pdf,.jpg,.jpeg,.png,.gif,.doc,.docx,.xls,.xlsx,.txt">
+                    <div class="form-text">Os anexos atuais permanecem; estes serão adicionados.</div>
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancelar</button>
+                <button type="submit" class="btn btn-primary"><i class="bi bi-check-lg"></i> Salvar correção</button>
+            </div>
+        </form>
+    </div>
+</div>
+
+<div class="modal fade" id="modalEditarProntuarioEvento" tabindex="-1" aria-labelledby="modalEditarProntuarioEventoLabel" aria-hidden="true">
+    <div class="modal-dialog modal-lg">
+        <form method="POST" action="" class="modal-content">
+            <input type="hidden" name="action" value="editar_prontuario_evento">
+            <input type="hidden" name="evento_id" id="editar_evento_id" value="">
+            <div class="modal-header">
+                <h5 class="modal-title" id="modalEditarProntuarioEventoLabel">
+                    <i class="bi bi-pencil"></i> Corrigir descrição do prontuário
+                </h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Fechar"></button>
+            </div>
+            <div class="modal-body">
+                <p class="small text-muted mb-3">
+                    Altera apenas a descrição do prontuário deste atendimento. Data, tipo e observações gerais
+                    continuam no evento.
+                </p>
+                <div class="mb-0">
+                    <label for="editar_evento_prontuario" class="form-label">Descrição do prontuário</label>
+                    <textarea class="form-control" id="editar_evento_prontuario" name="prontuario" rows="8"></textarea>
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancelar</button>
+                <button type="submit" class="btn btn-primary"><i class="bi bi-check-lg"></i> Salvar correção</button>
+            </div>
+        </form>
+    </div>
+</div>
+<script>
+function lerPayload(btn) {
+    try {
+        return JSON.parse(btn.getAttribute('data-payload') || '{}');
+    } catch (e) {
+        return {};
+    }
+}
+document.querySelectorAll('.btn-editar-registro-prontuario').forEach(function (btn) {
+    btn.addEventListener('click', function () {
+        var d = lerPayload(btn);
+        document.getElementById('editar_registro_id').value = d.id || '';
+        document.getElementById('editar_registro_data').value = d.data || '';
+        document.getElementById('editar_registro_hora').value = d.hora || '';
+        document.getElementById('editar_registro_descricao').value = d.descricao || '';
+    });
+});
+document.querySelectorAll('.btn-editar-prontuario-evento').forEach(function (btn) {
+    btn.addEventListener('click', function () {
+        var d = lerPayload(btn);
+        document.getElementById('editar_evento_id').value = d.id || '';
+        document.getElementById('editar_evento_prontuario').value = d.prontuario || '';
+    });
+});
+</script>
 <?php endif; ?>
 
 <!-- Modal para Ver Ficha do Aluno -->
