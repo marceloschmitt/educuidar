@@ -4,8 +4,10 @@
 Formato típico:
   2N1234 (29/07/2026 - 07/08/2026),  7N1234 (08/08/2026 - 09/08/2026), ...
   5T56 6T23 (29/07/2026 - 13/11/2026)
+  26T123 (… - …)   ← dias 2 e 6, mesmo turno/períodos (compacto)
 
-Primeiro dígito = dia da semana SIGAA (1=dom … 7=sáb).
+Dígitos antes da letra = dia(s) da semana SIGAA (1=dom … 7=sáb).
+Vários dígitos seguidos compartilham o mesmo turno/períodos (ex.: 26T123).
 Letra = turno (M/T/N…).
 Dígitos após a letra = números dos períodos (ex.: 1234 → [1,2,3,4]).
 """
@@ -18,12 +20,14 @@ from typing import Any
 
 DIAS_AULA_SIGAA = (2, 3, 4, 5, 6, 7)
 
+# Grupo de tokens antes do intervalo de datas: aceita "26T123" e "2T123 6T123"
 _RE_BLOCO = re.compile(
-    r"((?:[1-7][A-Za-z]\w*\s*)+)"
+    r"((?:[1-7]+[A-Za-z]\w*\s*)+)"
     r"\((\d{2}/\d{2}/\d{4})\s*-\s*(\d{2}/\d{2}/\d{4})\)"
 )
-_RE_DIA_TOKEN = re.compile(r"([1-7])([A-Za-z])(\d*)")
-_RE_DIA = re.compile(r"(?:^|,)\s*([1-7])[A-Za-z]")
+# Um ou mais dias SIGAA + turno + períodos (ex.: 26T123 → dias 2 e 6)
+_RE_DIA_TOKEN = re.compile(r"([1-7]+)([A-Za-z])(\d*)")
+_RE_DIA = re.compile(r"([1-7]+)[A-Za-z]")
 
 
 def _sigaa_para_weekday_python(dia_sigaa: int) -> int:
@@ -69,6 +73,24 @@ def _mesclar_detalhe(
         "periodos_nums": unidos,
         "periodos": max(len(unidos), 1),
     }
+
+
+def _tokens_dia_turno(
+    trecho: str,
+    permitidos: set[int],
+) -> list[tuple[int, str, list[int]]]:
+    """Extrai (dia_sigaa, turno, periodos_nums) de um trecho, inclusive forma compacta 26T123."""
+    tokens: list[tuple[int, str, list[int]]] = []
+    for token in _RE_DIA_TOKEN.finditer(trecho or ""):
+        dias_txt = token.group(1)
+        turno = token.group(2).upper()
+        nums = _periodos_nums_do_sufixo(token.group(3))
+        for ch in dias_txt:
+            dia_sigaa = int(ch)
+            if dia_sigaa not in permitidos:
+                continue
+            tokens.append((dia_sigaa, turno, nums))
+    return tokens
 
 
 def extrair_datas_aula(
@@ -130,14 +152,7 @@ def extrair_datas_detalhadas(
 
     por_data: dict[date, dict[str, Any]] = {}
     for match in _RE_BLOCO.finditer(texto):
-        tokens: list[tuple[int, str, list[int]]] = []
-        for token in _RE_DIA_TOKEN.finditer(match.group(1)):
-            dia_sigaa = int(token.group(1))
-            if dia_sigaa not in permitidos:
-                continue
-            turno = token.group(2).upper()
-            nums = _periodos_nums_do_sufixo(token.group(3))
-            tokens.append((dia_sigaa, turno, nums))
+        tokens = _tokens_dia_turno(match.group(1), permitidos)
         if not tokens:
             continue
 
@@ -208,14 +223,15 @@ def extrair_dias_sigaa(
 
     dias_fb: set[int] = set()
     for match in _RE_DIA.finditer(texto):
-        dia = int(match.group(1))
-        if apenas_uteis and dia not in (2, 3, 4, 5, 6):
-            continue
-        if dia == 1:
-            continue
-        if not incluir_sabado and dia == 7:
-            continue
-        if dia not in DIAS_AULA_SIGAA and dia != 7:
-            continue
-        dias_fb.add(dia)
+        for ch in match.group(1):
+            dia = int(ch)
+            if apenas_uteis and dia not in (2, 3, 4, 5, 6):
+                continue
+            if dia == 1:
+                continue
+            if not incluir_sabado and dia == 7:
+                continue
+            if dia not in DIAS_AULA_SIGAA and dia != 7:
+                continue
+            dias_fb.add(dia)
     return sorted(dias_fb)
