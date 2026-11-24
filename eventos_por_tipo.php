@@ -23,8 +23,23 @@ $apenas_meus_eventos = ($_GET['apenas_meus_eventos'] ?? '') === '1';
 $ano_corrente = $configuracao->getAnoCorrente();
 
 // Get courses and turmas for filters
+$escopo_turmas = escopoTurmaIdsDoUsuario($user, $db);
 $cursos = $curso->getAll();
-$turmas_ano_corrente_lista = $turma->getTurmasPorAnoCorrente($ano_corrente);
+$turmas_ano_corrente_lista = $turma->getTurmasPorAnoCorrente($ano_corrente, $escopo_turmas);
+if (is_array($escopo_turmas)) {
+    $cursos_ids = [];
+    foreach ($turmas_ano_corrente_lista as $t) {
+        if (!empty($t['curso_id'])) {
+            $cursos_ids[(int) $t['curso_id']] = true;
+        }
+    }
+    $cursos = array_values(array_filter($cursos, function ($c) use ($cursos_ids) {
+        return isset($cursos_ids[(int) ($c['id'] ?? 0)]);
+    }));
+    if ($filtro_turma !== '' && !in_array((int) $filtro_turma, $escopo_turmas, true)) {
+        $filtro_turma = '';
+    }
+}
 
 // Get turma info if filtered
 $turma_filtrada = null;
@@ -41,7 +56,16 @@ if ($user->isAdmin() || $user->isNivel0() || $user->isNivel1() || $user->isNivel
     $filtro_autor = resolverFiltroAutorEventos($user, $user_id, $apenas_meus_eventos);
     $registrado_por = $filtro_autor['registrado_por'];
     $visibilidade_nivel2 = $filtro_autor['visibilidade_nivel2'];
-    $estatisticas = $evento->getEstatisticas(null, $filtro_turma ?: null, $filtro_curso ?: null, $ano_corrente, $registrado_por, $incluir_sabados, $visibilidade_nivel2);
+    $estatisticas = $evento->getEstatisticas(
+        null,
+        $filtro_turma ?: null,
+        $filtro_curso ?: null,
+        $ano_corrente,
+        $registrado_por,
+        $incluir_sabados,
+        $visibilidade_nivel2,
+        is_array($escopo_turmas) ? $escopo_turmas : null
+    );
     $eventos_recentes = $evento->getAll($registrado_por, null, $incluir_sabados, $visibilidade_nivel2, $user_id);
     // Filter eventos recentes by ano corrente
     $eventos_recentes = array_filter($eventos_recentes, function($evt) use ($ano_corrente) {
@@ -57,6 +81,11 @@ if ($user->isAdmin() || $user->isNivel0() || $user->isNivel1() || $user->isNivel
     if ($filtro_turma) {
         $eventos_recentes = array_filter($eventos_recentes, function($evt) use ($filtro_turma) {
             return !empty($evt['turma_id']) && $evt['turma_id'] == $filtro_turma;
+        });
+    }
+    if (is_array($escopo_turmas)) {
+        $eventos_recentes = array_filter($eventos_recentes, function ($evt) use ($escopo_turmas) {
+            return !empty($evt['turma_id']) && in_array((int) $evt['turma_id'], $escopo_turmas, true);
         });
     }
     // Filter by tipo_evento if selected

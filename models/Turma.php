@@ -145,16 +145,37 @@ class Turma {
         }
     }
     
-    public function getTurmasPorAnoCorrente($ano_corrente) {
+    /**
+     * @param list<int>|null $turma_ids Se informado, restringe a esses IDs.
+     */
+    public function getTurmasPorAnoCorrente($ano_corrente, $turma_ids = null) {
         $query = "SELECT t.*, 
                   c.nome as curso_nome
                   FROM " . $this->table . " t
                   INNER JOIN cursos c ON t.curso_id = c.id
-                  WHERE t.ano_civil = :ano_corrente
-                  ORDER BY c.nome ASC, t.ano_curso ASC";
+                  WHERE t.ano_civil = :ano_corrente";
+        $params = [':ano_corrente' => $ano_corrente];
+
+        if (is_array($turma_ids)) {
+            $turma_ids = array_values(array_unique(array_filter(array_map('intval', $turma_ids))));
+            if (empty($turma_ids)) {
+                return [];
+            }
+            $placeholders = [];
+            foreach ($turma_ids as $i => $id) {
+                $chave = ':tid' . $i;
+                $placeholders[] = $chave;
+                $params[$chave] = $id;
+            }
+            $query .= ' AND t.id IN (' . implode(',', $placeholders) . ')';
+        }
+
+        $query .= " ORDER BY c.nome ASC, t.ano_curso ASC";
 
         $stmt = $this->conn->prepare($query);
-        $stmt->bindParam(':ano_corrente', $ano_corrente);
+        foreach ($params as $chave => $valor) {
+            $stmt->bindValue($chave, $valor, PDO::PARAM_INT);
+        }
         $stmt->execute();
 
         return $stmt->fetchAll();

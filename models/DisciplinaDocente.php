@@ -82,6 +82,34 @@ class DisciplinaDocente {
         return $stmt->fetchAll() ?: [];
     }
 
+    /**
+     * IDs das turmas EduCuidar em que o usuário aparece como docente na grade.
+     * @return list<int>
+     */
+    public function turmaIdsPorUserId($user_id) {
+        $this->garantirSchema();
+        $this->garantirColunaTurmaId();
+        $user_id = (int) $user_id;
+        if ($user_id < 1) {
+            return [];
+        }
+        $stmt = $this->conn->prepare(
+            "SELECT DISTINCT turma_id
+             FROM {$this->table}
+             WHERE user_id = :user_id
+               AND turma_id IS NOT NULL
+               AND turma_id > 0
+             ORDER BY turma_id ASC"
+        );
+        $stmt->bindValue(':user_id', $user_id, PDO::PARAM_INT);
+        $stmt->execute();
+        $ids = [];
+        foreach ($stmt->fetchAll() ?: [] as $row) {
+            $ids[] = (int) $row['turma_id'];
+        }
+        return $ids;
+    }
+
     private function garantirColunaTurmaId() {
         try {
             $stmt = $this->conn->prepare(

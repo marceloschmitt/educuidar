@@ -40,6 +40,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'educa
 $ano_corrente = $configuracao->getAnoCorrente();
 $hoje = date('Y-m-d');
 $lista = $alunoModel->listMaioresIdade($ano_corrente, $hoje);
+$escopo_turmas = escopoTurmaIdsDoUsuario($user, $db);
+if (is_array($escopo_turmas)) {
+    $lista = array_values(array_filter($lista, function ($a) use ($escopo_turmas) {
+        return !empty($a['turma_id']) && in_array((int) $a['turma_id'], $escopo_turmas, true);
+    }));
+}
 
 $page_title = 'Alunos maiores de idade';
 require __DIR__ . '/includes/header.php';

@@ -385,6 +385,38 @@ if (!function_exists('ocultarDetalhesEventosAlheios')) {
     }
 }
 
+if (!function_exists('escopoTurmaIdsDoUsuario')) {
+    /**
+     * Escopo de turmas EduCuidar do usuário.
+     * null = sem restrição; lista (pode ser vazia) = só essas turmas (professores via grade).
+     *
+     * @return list<int>|null
+     */
+    function escopoTurmaIdsDoUsuario($user, $db) {
+        if (!$user || !$user->isLoggedIn() || $user->isAdmin() || !$user->isProfessor()) {
+            return null;
+        }
+        $user_id = (int) ($_SESSION['user_id'] ?? 0);
+        if ($user_id < 1) {
+            return [];
+        }
+        $docente = new DisciplinaDocente($db);
+        return $docente->turmaIdsPorUserId($user_id);
+    }
+}
+
+if (!function_exists('usuarioPodeAcessarAluno')) {
+    /** Professor só acessa alunos das turmas em que aparece na grade. */
+    function usuarioPodeAcessarAluno($user, $db, $aluno_id) {
+        $escopo = escopoTurmaIdsDoUsuario($user, $db);
+        if ($escopo === null) {
+            return true;
+        }
+        $aluno = new Aluno($db);
+        return $aluno->pertenceAsTurmas($aluno_id, $escopo);
+    }
+}
+
 if (!function_exists('processarAlertasAluno')) {
     function processarAlertasAluno($db, $aluno_id) {
         $aluno_id = (int) $aluno_id;

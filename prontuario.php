@@ -34,7 +34,7 @@ if (empty($aluno_id)) {
 }
 
 $aluno_data = $aluno->getById($aluno_id);
-if (!$aluno_data) {
+if (!$aluno_data || !usuarioPodeAcessarAluno($user, $db, $aluno_id)) {
     header('Location: alunos.php');
     exit;
 }

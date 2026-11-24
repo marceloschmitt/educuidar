@@ -152,6 +152,11 @@ class User {
         return $this->getUserLevel() === 'nivel2';
     }
 
+    /** Tipo de usuário atual é Professor (escopo de turmas pela grade). */
+    public function isProfessor() {
+        return mb_strtolower(trim((string) $this->getUserType()), 'UTF-8') === 'professor';
+    }
+
     public function isAssistenciaEstudantil() {
         return false;
     }

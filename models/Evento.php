@@ -310,7 +310,7 @@ class Evento {
         return false;
     }
 
-    public function getEstatisticas($aluno_id = null, $turma_id = null, $curso_id = null, $ano_corrente = null, $registrado_por = null, $incluir_sabados = true, $visibilidade_nivel2 = false) {
+    public function getEstatisticas($aluno_id = null, $turma_id = null, $curso_id = null, $ano_corrente = null, $registrado_por = null, $incluir_sabados = true, $visibilidade_nivel2 = false, $turma_ids = null) {
         $where = [];
         $params = [];
         
@@ -324,6 +324,19 @@ class Evento {
         if ($turma_id) {
             $where[] = "e.turma_id = :turma_id";
             $params[':turma_id'] = $turma_id;
+        } elseif (is_array($turma_ids)) {
+            $turma_ids = array_values(array_unique(array_filter(array_map('intval', $turma_ids))));
+            if (empty($turma_ids)) {
+                $where[] = '0 = 1';
+            } else {
+                $placeholders = [];
+                foreach ($turma_ids as $i => $id) {
+                    $chave = ':estat_tid' . $i;
+                    $placeholders[] = $chave;
+                    $params[$chave] = $id;
+                }
+                $where[] = 'e.turma_id IN (' . implode(',', $placeholders) . ')';
+            }
         }
         
         if ($curso_id) {

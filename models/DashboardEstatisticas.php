@@ -33,6 +33,8 @@ class DashboardEstatisticas {
         if (!empty($this->filtros['turma_id'])) {
             $where[] = "e.turma_id = :turma_id";
             $params[':turma_id'] = (int) $this->filtros['turma_id'];
+        } else {
+            $this->aplicarTurmaIdsEscopo($where, $params, 'e.turma_id');
         }
         if (!empty($this->filtros['tipo_evento_id'])) {
             $where[] = "e.tipo_evento_id = :tipo_evento_id";
@@ -53,6 +55,25 @@ class DashboardEstatisticas {
         }
 
         return [implode(' AND ', $where), $params];
+    }
+
+    /** Restringe a turmas do escopo do professor (grade), se informado. */
+    private function aplicarTurmaIdsEscopo(array &$where, array &$params, $coluna, $prefixo = 'escopo') {
+        if (empty($this->filtros['turma_ids']) || !is_array($this->filtros['turma_ids'])) {
+            return;
+        }
+        $ids = array_values(array_unique(array_filter(array_map('intval', $this->filtros['turma_ids']))));
+        if (empty($ids)) {
+            $where[] = '0 = 1';
+            return;
+        }
+        $placeholders = [];
+        foreach ($ids as $i => $id) {
+            $chave = ':' . $prefixo . $i;
+            $placeholders[] = $chave;
+            $params[$chave] = $id;
+        }
+        $where[] = $coluna . ' IN (' . implode(',', $placeholders) . ')';
     }
 
     /**
@@ -142,6 +163,8 @@ class DashboardEstatisticas {
         if (!empty($this->filtros['turma_id'])) {
             $where[] = "t.id = :turma_id";
             $params[':turma_id'] = (int) $this->filtros['turma_id'];
+        } else {
+            $this->aplicarTurmaIdsEscopo($where, $params, 't.id', 'escopo_fd');
         }
 
         $query = "SELECT t.id AS turma_id, COALESCE(c.nome, '') AS curso_nome, t.ano_curso,
@@ -228,6 +251,8 @@ class DashboardEstatisticas {
         if (!empty($this->filtros['turma_id'])) {
             $where[] = "t.id = :turma_id";
             $params[':turma_id'] = (int) $this->filtros['turma_id'];
+        } else {
+            $this->aplicarTurmaIdsEscopo($where, $params, 't.id', 'escopo_top');
         }
 
         $query = "SELECT t.id AS turma_id, a.id AS id, MAX(COALESCE(NULLIF(a.nome_social, ''), a.nome)) AS nome,

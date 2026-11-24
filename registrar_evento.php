@@ -213,6 +213,12 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && isset($_POST['action']) && $_POST['a
         $evento->prontuario = '';
     }
     $user_id = $_SESSION['user_id'] ?? null;
+
+    if (!usuarioPodeAcessarAluno($user, $db, $evento->aluno_id)) {
+        $_SESSION['error'] = 'Você não tem permissão para editar eventos deste aluno.';
+        header('Location: registrar_evento.php' . $preserve_query);
+        exit;
+    }
     
     if (empty($evento->id) || empty($evento->aluno_id) || empty($evento->tipo_evento_id) || empty($evento->data_evento)) {
         $_SESSION['error'] = 'Por favor, preencha todos os campos obrigatórios!';
@@ -339,6 +345,12 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
         $evento->prontuario = '';
     }
     $evento->registrado_por = $_SESSION['user_id'];
+
+    if (!usuarioPodeAcessarAluno($user, $db, $evento->aluno_id)) {
+        $_SESSION['error'] = 'Você não tem permissão para registrar eventos deste aluno.';
+        header('Location: registrar_evento.php' . $preserve_query);
+        exit;
+    }
     
     if (empty($evento->aluno_id) || empty($evento->tipo_evento_id) || empty($evento->data_evento)) {
         $_SESSION['error'] = 'Por favor, preencha todos os campos obrigatórios!';
@@ -399,8 +411,23 @@ if (!is_numeric($filtro_ano)) {
 $incluir_sabados = resolveIncluirSabadosSession();
 
 // Get all classes from selected year and courses for filters
+$escopo_turmas = escopoTurmaIdsDoUsuario($user, $db);
 $cursos = $curso->getAll();
-$turmas_ano_lista = $turma->getTurmasPorAnoCorrente($filtro_ano);
+$turmas_ano_lista = $turma->getTurmasPorAnoCorrente($filtro_ano, $escopo_turmas);
+if (is_array($escopo_turmas)) {
+    $cursos_ids = [];
+    foreach ($turmas_ano_lista as $t) {
+        if (!empty($t['curso_id'])) {
+            $cursos_ids[(int) $t['curso_id']] = true;
+        }
+    }
+    $cursos = array_values(array_filter($cursos, function ($c) use ($cursos_ids) {
+        return isset($cursos_ids[(int) ($c['id'] ?? 0)]);
+    }));
+    if ($filtro_turma !== '' && !in_array((int) $filtro_turma, $escopo_turmas, true)) {
+        $filtro_turma = '';
+    }
+}
 $stmt_anos = $db->prepare("SELECT DISTINCT ano_civil FROM turmas ORDER BY ano_civil DESC");
 $stmt_anos->execute();
 $anos_disponiveis = $stmt_anos->fetchAll(PDO::FETCH_COLUMN);
@@ -413,7 +440,7 @@ if (empty($anos_disponiveis)) {
 // If aluno_id is provided, show student's events
 if ($aluno_id) {
     $aluno_data = $aluno->getById($aluno_id);
-    if (!$aluno_data) {
+    if (!$aluno_data || !usuarioPodeAcessarAluno($user, $db, $aluno_id)) {
         header('Location: registrar_evento.php');
         exit;
     }
@@ -1105,7 +1132,12 @@ if ($aluno_id) {
 } else {
     // Show list of students from ano corrente classes
     $ano_corrente = $configuracao->getAnoCorrente();
-    $alunos_raw = $aluno->getAlunosTurmasAnoCorrente($filtro_ano, $filtro_turma ?: null, $filtro_curso ?: null);
+    $alunos_raw = $aluno->getAlunosTurmasAnoCorrente(
+        $filtro_ano,
+        $filtro_turma ?: null,
+        $filtro_curso ?: null,
+        $escopo_turmas
+    );
     
     // Process students data and apply nome filter
     $alunos = [];

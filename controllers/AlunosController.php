@@ -44,7 +44,8 @@ class AlunosController extends Controller {
         $turmas = $this->turma->getAll();
         $cursos = $this->curso->getAll();
         $ano_corrente = $this->configuracao->getAnoCorrente();
-        $turmas_ano_corrente_lista = $this->turma->getTurmasPorAnoCorrente($ano_corrente);
+        $escopo_turmas = escopoTurmaIdsDoUsuario($this->user, $this->db);
+        $turmas_ano_corrente_lista = $this->turma->getTurmasPorAnoCorrente($ano_corrente, $escopo_turmas);
         
         $user_id = $_SESSION['user_id'] ?? null;
         $filtro_autor = resolverFiltroAutorEventos($this->user, $user_id);
@@ -58,6 +59,9 @@ class AlunosController extends Controller {
             // Incluir todas as turmas com informações completas
             $a['todas_turmas'] = [];
             foreach ($turmas_aluno as $ta) {
+                if (is_array($escopo_turmas) && !in_array((int) $ta['id'], $escopo_turmas, true)) {
+                    continue;
+                }
                 $turma_completa = $this->turma->getById($ta['id']);
                 if ($turma_completa) {
                     $a['todas_turmas'][] = [
@@ -71,17 +75,26 @@ class AlunosController extends Controller {
                 }
             }
             
-            // Buscar primeira turma do ano corrente
+            // Buscar primeira turma do ano corrente (dentro do escopo, se houver)
             $turma_ano_corrente_aluno = null;
             foreach ($turmas_aluno as $ta) {
+                if (is_array($escopo_turmas) && !in_array((int) $ta['id'], $escopo_turmas, true)) {
+                    continue;
+                }
                 if ($ta['ano_civil'] == $ano_corrente) {
                     $turma_ano_corrente_aluno = $ta;
                     break;
                 }
             }
-            // Se não encontrou do ano corrente, pega a primeira
-            if (!$turma_ano_corrente_aluno && !empty($turmas_aluno)) {
-                $turma_ano_corrente_aluno = $turmas_aluno[0];
+            // Se não encontrou do ano corrente, pega a primeira do escopo
+            if (!$turma_ano_corrente_aluno) {
+                foreach ($turmas_aluno as $ta) {
+                    if (is_array($escopo_turmas) && !in_array((int) $ta['id'], $escopo_turmas, true)) {
+                        continue;
+                    }
+                    $turma_ano_corrente_aluno = $ta;
+                    break;
+                }
             }
             
             if ($turma_ano_corrente_aluno) {
@@ -102,6 +115,26 @@ class AlunosController extends Controller {
             $a['total_eventos'] = $this->evento->countByAluno($a['id'], $registrado_por, $ano_corrente, $visibilidade_nivel2);
         }
         unset($a); // Limpar referência
+
+        // Professor: só alunos das turmas em que dá aula (grade)
+        if (is_array($escopo_turmas)) {
+            $alunos = array_values(array_filter($alunos, function ($a) use ($escopo_turmas) {
+                return !empty($a['turma_id']) && in_array((int) $a['turma_id'], $escopo_turmas, true);
+            }));
+            if (!empty($escopo_turmas)) {
+                $cursos_ids = [];
+                foreach ($turmas_ano_corrente_lista as $t) {
+                    if (!empty($t['curso_id'])) {
+                        $cursos_ids[(int) $t['curso_id']] = true;
+                    }
+                }
+                $cursos = array_values(array_filter($cursos, function ($c) use ($cursos_ids) {
+                    return isset($cursos_ids[(int) ($c['id'] ?? 0)]);
+                }));
+            } else {
+                $cursos = [];
+            }
+        }
         
         // Apply filters
         if ($filtro_curso) {
@@ -141,9 +174,14 @@ class AlunosController extends Controller {
         // Get aluno for editing if requested
         $aluno_edit = null;
         if (isset($_GET['edit'])) {
-            $aluno_edit = $this->aluno->getById($_GET['edit']);
-            if (!$aluno_edit) {
-                $this->setError('Aluno não encontrado!');
+            $edit_id = (int) $_GET['edit'];
+            if (!usuarioPodeAcessarAluno($this->user, $this->db, $edit_id)) {
+                $this->setError('Você não tem permissão para acessar este aluno.');
+            } else {
+                $aluno_edit = $this->aluno->getById($edit_id);
+                if (!$aluno_edit) {
+                    $this->setError('Aluno não encontrado!');
+                }
             }
         }
         

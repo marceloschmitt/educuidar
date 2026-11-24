@@ -17,7 +17,8 @@ if (!$user->isLoggedIn() || !$pode_ver) {
 }
 
 $ano_corrente = $configuracao->getAnoCorrente();
-$turmas = $turmaModel->getTurmasPorAnoCorrente($ano_corrente);
+$escopo_turmas = escopoTurmaIdsDoUsuario($user, $db);
+$turmas = $turmaModel->getTurmasPorAnoCorrente($ano_corrente, $escopo_turmas);
 
 if (!$pode_gerenciar && (isset($_GET['novo']) || ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'criar'))) {
     $_SESSION['error'] = 'Você não tem permissão para criar autorizações de participação.';

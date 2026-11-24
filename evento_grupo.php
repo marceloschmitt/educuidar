@@ -28,7 +28,8 @@ if (empty($current_user_type_id)) {
 }
 
 $ano_corrente = $configuracao->getAnoCorrente();
-$turmas = $turma->getTurmasPorAnoCorrente($ano_corrente);
+$escopo_turmas = escopoTurmaIdsDoUsuario($user, $db);
+$turmas = $turma->getTurmasPorAnoCorrente($ano_corrente, $escopo_turmas);
 $tipos_eventos = $tipo_evento->getAll(true);
 $tipos_eventos_criacao = array_filter($tipos_eventos, function($te) use ($current_user_type_id) {
     $prontuario_tipo_id = $te['prontuario_user_type_id'] ?? '';
@@ -41,6 +42,14 @@ $observacoes_preservar = $_POST['observacoes'] ?? '';
 $data_evento_preservar = $_POST['data_evento'] ?? date('Y-m-d');
 $hora_evento_preservar = $_POST['hora_evento'] ?? date('H:i');
 $alunos_turma = [];
+
+if (
+    is_array($escopo_turmas)
+    && $selected_turma_id !== ''
+    && !in_array((int) $selected_turma_id, $escopo_turmas, true)
+) {
+    $selected_turma_id = '';
+}
 
 if (!empty($selected_turma_id) && !empty($selected_tipo_evento_id)) {
     $alunos_turma = $turma->getAlunos($selected_turma_id);
@@ -67,7 +76,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
         return (string)($te['id'] ?? '');
     }, $tipos_eventos_criacao);
 
-    if (empty($selected_turma_id) || empty($selected_tipo_evento_id)) {
+    if (
+        is_array($escopo_turmas)
+        && !in_array((int) $selected_turma_id, $escopo_turmas, true)
+    ) {
+        $error = 'Você não tem permissão para registrar evento nesta turma.';
+    } elseif (empty($selected_turma_id) || empty($selected_tipo_evento_id)) {
         $error = 'Selecione a turma e o tipo de evento.';
     } elseif (!$data_valida || $data_valida->format('Y-m-d') !== $data_evento) {
         $error = 'Informe uma data válida para o evento.';

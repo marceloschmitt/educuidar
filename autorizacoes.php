@@ -31,6 +31,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
     if ($action === 'marcar_ocorrido') {
         $id = (int) ($_POST['id'] ?? 0);
+        $auth_row = $id ? $autorizacao->getById($id) : null;
+        if ($auth_row && !usuarioPodeAcessarAluno($user, $db, (int) ($auth_row['aluno_id'] ?? 0))) {
+            $_SESSION['error'] = 'Você não tem permissão para esta autorização.';
+            header('Location: autorizacoes.php' . (!empty($_POST['return_query']) ? '?' . ltrim($_POST['return_query'], '?') : ''));
+            exit;
+        }
         $result = $id ? $autorizacao->marcarOcorrido($id, $_SESSION['user_id']) : false;
         if ($result === true) {
             $_SESSION['success'] = 'Marcado como ocorrido e evento criado.';
@@ -45,6 +51,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
     if ($action === 'marcar_nao_ocorrido') {
         $id = (int) ($_POST['id'] ?? 0);
+        $auth_row = $id ? $autorizacao->getById($id) : null;
+        if ($auth_row && !usuarioPodeAcessarAluno($user, $db, (int) ($auth_row['aluno_id'] ?? 0))) {
+            $_SESSION['error'] = 'Você não tem permissão para esta autorização.';
+            header('Location: autorizacoes.php' . (!empty($_POST['return_query']) ? '?' . ltrim($_POST['return_query'], '?') : ''));
+            exit;
+        }
         if ($id && $autorizacao->marcarNaoOcorrido($id, $_SESSION['user_id'])) {
             $_SESSION['success'] = 'Marcado como não ocorrido.';
         } else {
@@ -88,6 +100,12 @@ if ($filtro_nome !== '') {
 }
 
 $lista = $autorizacao->listForStaff($filtros);
+$escopo_turmas = escopoTurmaIdsDoUsuario($user, $db);
+if (is_array($escopo_turmas)) {
+    $lista = array_values(array_filter($lista, function ($item) use ($user, $db) {
+        return usuarioPodeAcessarAluno($user, $db, (int) ($item['aluno_id'] ?? 0));
+    }));
+}
 $status_labels = AutorizacaoResponsavel::statusLabels();
 $tipos_eventos = $tipo_evento->getAll(false);
 $tipo_entrada_cfg = $configuracao->getAutorizacaoTipoEventoId('entrada_fora_horario');

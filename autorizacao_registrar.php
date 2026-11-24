@@ -22,7 +22,7 @@ if ($aluno_id <= 0) {
 }
 
 $aluno = $alunoModel->getById($aluno_id);
-if (!$aluno || !empty($aluno['desistente'])) {
+if (!$aluno || !empty($aluno['desistente']) || !usuarioPodeAcessarAluno($user, $db, $aluno_id)) {
     $_SESSION['error'] = 'Aluno não encontrado.';
     header('Location: alunos.php');
     exit;

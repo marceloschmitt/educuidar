@@ -370,8 +370,20 @@ if (!empty($eventos)) {
         $anexos_por_evento[$row['evento_id']][] = $row;
     }
 }
+$escopo_turmas = escopoTurmaIdsDoUsuario($user, $db);
 $cursos = $curso->getAll();
-$turmas_ano_corrente_lista = $turma->getTurmasPorAnoCorrente($filtro_ano);
+$turmas_ano_corrente_lista = $turma->getTurmasPorAnoCorrente($filtro_ano, $escopo_turmas);
+if (is_array($escopo_turmas)) {
+    $cursos_ids = [];
+    foreach ($turmas_ano_corrente_lista as $t) {
+        if (!empty($t['curso_id'])) {
+            $cursos_ids[(int) $t['curso_id']] = true;
+        }
+    }
+    $cursos = array_values(array_filter($cursos, function ($c) use ($cursos_ids) {
+        return isset($cursos_ids[(int) ($c['id'] ?? 0)]);
+    }));
+}
 $stmt_anos = $db->prepare("SELECT DISTINCT ano_civil FROM turmas ORDER BY ano_civil DESC");
 $stmt_anos->execute();
 $anos_disponiveis = $stmt_anos->fetchAll(PDO::FETCH_COLUMN);
@@ -412,6 +424,16 @@ if ($filtro_curso) {
 if ($filtro_turma) {
     $eventos = array_filter($eventos, function($evt) use ($filtro_turma) {
         return !empty($evt['turma_id']) && $evt['turma_id'] == $filtro_turma;
+    });
+}
+
+if (is_array($escopo_turmas)) {
+    if ($filtro_turma !== '' && !in_array((int) $filtro_turma, $escopo_turmas, true)) {
+        $filtro_turma = '';
+        $turma_filtrada = null;
+    }
+    $eventos = array_filter($eventos, function ($evt) use ($escopo_turmas) {
+        return !empty($evt['turma_id']) && in_array((int) $evt['turma_id'], $escopo_turmas, true);
     });
 }
 

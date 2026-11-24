@@ -547,7 +547,10 @@ class Aluno {
         return $stmt->fetchAll();
     }
 
-    public function getAlunosTurmasAnoCorrente($ano_corrente, $turma_id = null, $curso_id = null) {
+    /**
+     * @param list<int>|null $turma_ids_escopo Se array, só alunos dessas turmas.
+     */
+    public function getAlunosTurmasAnoCorrente($ano_corrente, $turma_id = null, $curso_id = null, $turma_ids_escopo = null) {
         $query = "SELECT DISTINCT a.*, 
                   t.id as turma_id, t.ano_civil, t.ano_curso,
                   c.id as curso_id, c.nome as curso_nome
@@ -569,16 +572,48 @@ class Aluno {
             $query .= " AND c.id = :curso_id";
             $params[':curso_id'] = $curso_id;
         }
+
+        if (is_array($turma_ids_escopo)) {
+            $turma_ids_escopo = array_values(array_unique(array_filter(array_map('intval', $turma_ids_escopo))));
+            if (empty($turma_ids_escopo)) {
+                return [];
+            }
+            $placeholders = [];
+            foreach ($turma_ids_escopo as $i => $id) {
+                $chave = ':escopo' . $i;
+                $placeholders[] = $chave;
+                $params[$chave] = $id;
+            }
+            $query .= ' AND t.id IN (' . implode(',', $placeholders) . ')';
+        }
         
         $query .= " ORDER BY c.nome ASC, t.ano_curso ASC, COALESCE(NULLIF(a.nome_social, ''), a.nome) ASC";
 
         $stmt = $this->conn->prepare($query);
         foreach ($params as $key => $value) {
-            $stmt->bindValue($key, $value);
+            $stmt->bindValue($key, $value, is_int($value) ? PDO::PARAM_INT : PDO::PARAM_STR);
         }
         $stmt->execute();
 
         return $stmt->fetchAll();
+    }
+
+    /** True se o aluno está em ao menos uma das turmas informadas. */
+    public function pertenceAsTurmas($aluno_id, array $turma_ids) {
+        $aluno_id = (int) $aluno_id;
+        $turma_ids = array_values(array_unique(array_filter(array_map('intval', $turma_ids))));
+        if ($aluno_id < 1 || empty($turma_ids)) {
+            return false;
+        }
+        $placeholders = implode(',', array_fill(0, count($turma_ids), '?'));
+        $stmt = $this->conn->prepare(
+            "SELECT 1 FROM aluno_turmas
+             WHERE aluno_id = ?
+               AND turma_id IN ($placeholders)
+             LIMIT 1"
+        );
+        $stmt->execute(array_merge([$aluno_id], $turma_ids));
+        return (bool) $stmt->fetchColumn();
     }
 }
 ?>

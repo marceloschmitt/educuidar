@@ -18,8 +18,9 @@ $disciplina_aula->garantirSchema();
 $periodo_horario->garantirSchema();
 
 $ano_corrente = (int) $configuracao->getAnoCorrente();
-$turmas = $turma_model->getTurmasPorAnoCorrente($ano_corrente);
-if (empty($turmas)) {
+$escopo_turmas = escopoTurmaIdsDoUsuario($user, $db);
+$turmas = $turma_model->getTurmasPorAnoCorrente($ano_corrente, $escopo_turmas);
+if (empty($turmas) && $escopo_turmas === null) {
     $turmas = $turma_model->getAll();
 }
 
@@ -35,6 +36,13 @@ foreach ($mapa as $linha) {
 }
 
 $turma_sel = isset($_GET['turma_id']) ? (int) $_GET['turma_id'] : 0;
+if (
+    is_array($escopo_turmas)
+    && $turma_sel > 0
+    && !in_array($turma_sel, $escopo_turmas, true)
+) {
+    $turma_sel = 0;
+}
 if ($turma_sel < 1 && !empty($turmas)) {
     $turma_sel = (int) $turmas[0]['id'];
 }

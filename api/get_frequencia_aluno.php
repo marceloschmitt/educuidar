@@ -28,6 +28,11 @@ if ($aluno_id <= 0) {
     echo json_encode(['error' => 'ID do aluno inválido']);
     exit;
 }
+if (!usuarioPodeAcessarAluno($user, $db, $aluno_id)) {
+    http_response_code(403);
+    echo json_encode(['error' => 'Sem permissão']);
+    exit;
+}
 
 $ano = (int) (new Configuracao($db))->getAnoCorrente();
 $linhas = (new FrequenciaDisciplina($db))->getPorAluno($aluno_id, $ano);

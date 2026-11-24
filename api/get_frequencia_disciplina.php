@@ -30,6 +30,12 @@ if ($turma_id <= 0 || $cod_disciplina === '') {
     echo json_encode(['error' => 'Turma ou disciplina inválida']);
     exit;
 }
+$escopo_turmas = escopoTurmaIdsDoUsuario($user, $db);
+if (is_array($escopo_turmas) && !in_array($turma_id, $escopo_turmas, true)) {
+    http_response_code(403);
+    echo json_encode(['error' => 'Sem permissão']);
+    exit;
+}
 
 $ano = (int) (new Configuracao($db))->getAnoCorrente();
 $alunos = (new DashboardEstatisticas($db, ['ano' => $ano]))->faltasAlunosDisciplina($turma_id, $cod_disciplina);

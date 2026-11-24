@@ -23,8 +23,20 @@ $user_id = $_SESSION['user_id'];
 $incluir_sabados = resolveIncluirSabadosSession();
 
 $ano_corrente = (int) $configuracao->getAnoCorrente();
+$escopo_turmas = escopoTurmaIdsDoUsuario($user, $db);
 $cursos = $curso->getAll();
-$turmas_ano_corrente_lista = $turma->getTurmasPorAnoCorrente($ano_corrente);
+$turmas_ano_corrente_lista = $turma->getTurmasPorAnoCorrente($ano_corrente, $escopo_turmas);
+if (is_array($escopo_turmas)) {
+    $cursos_ids = [];
+    foreach ($turmas_ano_corrente_lista as $t) {
+        if (!empty($t['curso_id'])) {
+            $cursos_ids[(int) $t['curso_id']] = true;
+        }
+    }
+    $cursos = array_values(array_filter($cursos, function ($c) use ($cursos_ids) {
+        return isset($cursos_ids[(int) ($c['id'] ?? 0)]);
+    }));
+}
 $todos_tipos = $tipo_evento_model->getAll(false);
 
 $tipos_por_id = [];
@@ -66,10 +78,15 @@ $tipo_e_padrao = $tipo_selecionado_id === $tipo_padrao_id;
 $tipo_selecionado_nome = $tipo_selecionado_id !== null ? $tipos_por_id[$tipo_selecionado_id] : 'Todos os tipos';
 $rotulo_ocorrencias = 'Eventos';
 
+if (is_array($escopo_turmas) && $filtro_turma !== '' && !in_array((int) $filtro_turma, $escopo_turmas, true)) {
+    $filtro_turma = '';
+}
+
 $filtros_base = [
     'ano' => $ano_corrente,
     'curso_id' => $filtro_curso,
     'turma_id' => $filtro_turma,
+    'turma_ids' => is_array($escopo_turmas) ? $escopo_turmas : null,
     'registrado_por' => $filtro_autor['registrado_por'],
     'visibilidade_nivel2' => $filtro_autor['visibilidade_nivel2'],
     'incluir_sabados' => $incluir_sabados,
