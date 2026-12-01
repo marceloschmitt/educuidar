@@ -388,7 +388,8 @@ if (!function_exists('ocultarDetalhesEventosAlheios')) {
 if (!function_exists('escopoTurmaIdsDoUsuario')) {
     /**
      * Escopo de turmas EduCuidar do usuário.
-     * null = sem restrição; lista (pode ser vazia) = só essas turmas (professores via grade).
+     * null = sem restrição; lista (pode ser vazia) = só essas turmas
+     * (professores: grade + turmas dos cursos que coordenam).
      *
      * @return list<int>|null
      */
@@ -401,12 +402,20 @@ if (!function_exists('escopoTurmaIdsDoUsuario')) {
             return [];
         }
         $docente = new DisciplinaDocente($db);
-        return $docente->turmaIdsPorUserId($user_id);
+        $ids = $docente->turmaIdsPorUserId($user_id);
+        if ($user->isCoordenador($user_id)) {
+            $curso_ids = array_column($user->getCursosCoordenados($user_id), 'id');
+            $turma = new Turma($db);
+            $ids = array_merge($ids, $turma->idsPorCursoIds($curso_ids));
+        }
+        $ids = array_values(array_unique(array_filter(array_map('intval', $ids))));
+        sort($ids, SORT_NUMERIC);
+        return $ids;
     }
 }
 
 if (!function_exists('usuarioPodeAcessarAluno')) {
-    /** Professor só acessa alunos das turmas em que aparece na grade. */
+    /** Professor acessa alunos das turmas da grade e dos cursos que coordena. */
     function usuarioPodeAcessarAluno($user, $db, $aluno_id) {
         $escopo = escopoTurmaIdsDoUsuario($user, $db);
         if ($escopo === null) {

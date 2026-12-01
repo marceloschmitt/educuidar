@@ -229,6 +229,39 @@ class Turma {
 
         return $stmt->fetchAll();
     }
+
+    /**
+     * IDs de turmas dos cursos informados.
+     * @param list<int> $curso_ids
+     * @return list<int>
+     */
+    public function idsPorCursoIds(array $curso_ids) {
+        $curso_ids = array_values(array_unique(array_filter(array_map('intval', $curso_ids))));
+        if (empty($curso_ids)) {
+            return [];
+        }
+        $placeholders = [];
+        $params = [];
+        foreach ($curso_ids as $i => $id) {
+            $chave = ':cid' . $i;
+            $placeholders[] = $chave;
+            $params[$chave] = $id;
+        }
+        $stmt = $this->conn->prepare(
+            'SELECT id FROM ' . $this->table
+            . ' WHERE curso_id IN (' . implode(',', $placeholders) . ')'
+            . ' ORDER BY id ASC'
+        );
+        foreach ($params as $chave => $valor) {
+            $stmt->bindValue($chave, $valor, PDO::PARAM_INT);
+        }
+        $stmt->execute();
+        $ids = [];
+        foreach ($stmt->fetchAll(PDO::FETCH_COLUMN) ?: [] as $id) {
+            $ids[] = (int) $id;
+        }
+        return $ids;
+    }
 }
 ?>
 
