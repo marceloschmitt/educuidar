@@ -285,6 +285,73 @@ def _coluna_existe(cur, tabela: str, coluna: str) -> bool:
     return bool(row and int(row["n"] if isinstance(row, dict) else row[0]) > 0)
 
 
+def _indice_existe(cur, tabela: str, indice: str) -> bool:
+    cur.execute(
+        """
+        SELECT COUNT(*) AS n
+        FROM information_schema.STATISTICS
+        WHERE TABLE_SCHEMA = DATABASE()
+          AND TABLE_NAME = %s
+          AND INDEX_NAME = %s
+        """,
+        (tabela, indice),
+    )
+    row = cur.fetchone()
+    return bool(row and int(row["n"] if isinstance(row, dict) else row[0]) > 0)
+
+
+def _drop_indice(cur, tabela: str, indice: str) -> None:
+    if not _indice_existe(cur, tabela, indice):
+        return
+    try:
+        cur.execute(f"ALTER TABLE {tabela} DROP INDEX `{indice}`")
+    except Exception:
+        pass
+
+
+def _garantir_unique_disciplina_docentes(cur) -> None:
+    """Remove unique antigo (1 docente/turma) e garante unique por user_id."""
+    # Legado: codigo+curso+id_turma[+docente_nome]+periodo — impede 2º docente
+    _drop_indice(cur, "disciplina_docentes", "uq_disciplina_docente")
+    if _indice_existe(cur, "disciplina_docentes", "uq_disciplina_docente_turma"):
+        # Recria se ainda apontar para docente_nome (schema intermediário)
+        cur.execute(
+            """
+            SELECT COLUMN_NAME
+            FROM information_schema.STATISTICS
+            WHERE TABLE_SCHEMA = DATABASE()
+              AND TABLE_NAME = 'disciplina_docentes'
+              AND INDEX_NAME = 'uq_disciplina_docente_turma'
+            ORDER BY SEQ_IN_INDEX
+            """
+        )
+        cols = [
+            str(r["COLUMN_NAME"] if isinstance(r, dict) else r[0]).lower()
+            for r in cur.fetchall()
+        ]
+        esperado = [
+            "turma_id",
+            "codigo_disciplina",
+            "id_turma_sigaa",
+            "user_id",
+            "periodo_letivo",
+        ]
+        if cols == esperado:
+            return
+        _drop_indice(cur, "disciplina_docentes", "uq_disciplina_docente_turma")
+    try:
+        cur.execute(
+            """
+            ALTER TABLE disciplina_docentes
+            ADD UNIQUE KEY uq_disciplina_docente_turma (
+                turma_id, codigo_disciplina, id_turma_sigaa, user_id, periodo_letivo
+            )
+            """
+        )
+    except Exception:
+        pass
+
+
 def garantir_tabelas(conn) -> None:
     with conn.cursor() as cur:
         cur.execute(
@@ -364,6 +431,7 @@ def garantir_tabelas(conn) -> None:
             except Exception:
                 pass
         _migrar_disciplina_docentes_para_user_id(cur)
+        _garantir_unique_disciplina_docentes(cur)
     conn.commit()
 
 
@@ -409,24 +477,11 @@ def _migrar_disciplina_docentes_para_user_id(cur) -> None:
         else:
             cur.execute("DELETE FROM disciplina_docentes WHERE id = %s", (rid,))
 
-    try:
-        cur.execute("ALTER TABLE disciplina_docentes DROP INDEX uq_disciplina_docente_turma")
-    except Exception:
-        pass
+    _drop_indice(cur, "disciplina_docentes", "uq_disciplina_docente")
+    _drop_indice(cur, "disciplina_docentes", "uq_disciplina_docente_turma")
     for coluna in ("docente_nome", "docente_email", "docente_cpf"):
         if _coluna_existe(cur, "disciplina_docentes", coluna):
             cur.execute(f"ALTER TABLE disciplina_docentes DROP COLUMN {coluna}")
-    try:
-        cur.execute(
-            """
-            ALTER TABLE disciplina_docentes
-            ADD UNIQUE KEY uq_disciplina_docente_turma (
-                turma_id, codigo_disciplina, id_turma_sigaa, user_id, periodo_letivo
-            )
-            """
-        )
-    except Exception:
-        pass
     # user_id passa a ser obrigatório no modelo novo
     try:
         cur.execute(
