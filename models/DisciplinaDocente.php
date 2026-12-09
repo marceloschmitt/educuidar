@@ -7,6 +7,7 @@ class DisciplinaDocente {
     private $conn;
     private $table = 'disciplina_docentes';
     private $schema_ok = false;
+    private $users_tem_cpf = null;
 
     public function __construct($db) {
         $this->conn = $db;
@@ -25,19 +26,42 @@ class DisciplinaDocente {
                     $this->conn->exec($comando);
                 }
             }
-            $this->garantirColunaUsersCpf();
-            $this->garantirColunaTurmaId();
         } catch (Throwable $e) {
             // sem permissão CREATE
         }
+        // Independente do CREATE: horários/grade quebram sem users.cpf
+        $this->garantirColunaUsersCpf();
+        $this->garantirColunaTurmaId();
         $this->schema_ok = true;
     }
 
+    private function usersTemCpf() {
+        if ($this->users_tem_cpf !== null) {
+            return $this->users_tem_cpf;
+        }
+        try {
+            $stmt = $this->conn->prepare(
+                "SELECT COUNT(*) FROM information_schema.COLUMNS
+                 WHERE TABLE_SCHEMA = DATABASE()
+                   AND TABLE_NAME = 'users'
+                   AND COLUMN_NAME = 'cpf'"
+            );
+            $stmt->execute();
+            $this->users_tem_cpf = ((int) $stmt->fetchColumn()) > 0;
+        } catch (Throwable $e) {
+            $this->users_tem_cpf = false;
+        }
+        return $this->users_tem_cpf;
+    }
+
     private function selectComUsuario() {
+        $cpfExpr = $this->usersTemCpf()
+            ? 'u.cpf AS docente_cpf'
+            : 'NULL AS docente_cpf';
         return "SELECT dd.*,
                        u.full_name AS docente_nome,
                        u.email AS docente_email,
-                       u.cpf AS docente_cpf,
+                       {$cpfExpr},
                        u.username AS docente_username
                 FROM {$this->table} dd
                 INNER JOIN users u ON u.id = dd.user_id";
@@ -137,19 +161,14 @@ class DisciplinaDocente {
     }
 
     private function garantirColunaUsersCpf() {
+        if ($this->usersTemCpf()) {
+            return;
+        }
         try {
-            $stmt = $this->conn->prepare(
-                "SELECT COUNT(*) FROM information_schema.COLUMNS
-                 WHERE TABLE_SCHEMA = DATABASE()
-                   AND TABLE_NAME = 'users'
-                   AND COLUMN_NAME = 'cpf'"
-            );
-            $stmt->execute();
-            if ((int) $stmt->fetchColumn() === 0) {
-                $this->conn->exec("ALTER TABLE users ADD COLUMN cpf VARCHAR(14) NULL");
-            }
+            $this->conn->exec("ALTER TABLE users ADD COLUMN cpf VARCHAR(14) NULL");
+            $this->users_tem_cpf = true;
         } catch (Throwable $e) {
-            // ignore
+            $this->users_tem_cpf = false;
         }
     }
 
