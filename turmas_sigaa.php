@@ -365,7 +365,15 @@ require_once __DIR__ . '/includes/header.php';
             <div class="d-flex flex-wrap gap-3 align-items-center">
                 <div class="form-check">
                     <input class="form-check-input" type="checkbox" name="criar_novos" value="1" id="criar_novos" checked>
-                    <label class="form-check-label" for="criar_novos">Criar alunos só no SIGAA (<?php echo count($diff['so_sigaa']); ?>)</label>
+                    <?php
+                    $qtd_novos = 0;
+                    foreach ($diff['so_sigaa'] as $row_so) {
+                        if (empty($row_so['ja_cadastrado'])) {
+                            $qtd_novos++;
+                        }
+                    }
+                    ?>
+                    <label class="form-check-label" for="criar_novos">Criar alunos novos (<?php echo (int) $qtd_novos; ?>)</label>
                 </div>
                 <div class="form-check">
                     <input class="form-check-input" type="checkbox" name="vincular_existentes" value="1" id="vincular_existentes" checked>
