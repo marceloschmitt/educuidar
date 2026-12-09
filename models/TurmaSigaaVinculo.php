@@ -16,37 +16,70 @@ class TurmaSigaaVinculo {
         if ($this->schema_ok) {
             return;
         }
+        if ($this->tabelaExiste()) {
+            $this->schema_ok = true;
+            return;
+        }
+        // CREATE inline (sem FK): o .sql com FOREIGN KEY quebrava o strip e a tabela não nascia.
         try {
-            $sql = @file_get_contents(__DIR__ . '/../sql/turma_sigaa_vinculos.sql');
-            if ($sql !== false) {
-                $sql = preg_replace('/,\s*FOREIGN KEY\s*\([^)]+\)\s*REFERENCES[^,)]+/i', '', $sql);
-                $sql = preg_replace('/^\s*--.*$/m', '', $sql);
-                foreach (array_filter(array_map('trim', explode(';', $sql))) as $comando) {
-                    $this->conn->exec($comando);
-                }
-            }
+            $this->conn->exec(
+                "CREATE TABLE IF NOT EXISTS {$this->table} (
+                    id INT AUTO_INCREMENT PRIMARY KEY,
+                    turma_id INT NOT NULL,
+                    cod_curso VARCHAR(64) NOT NULL,
+                    nome_curso VARCHAR(255) NULL,
+                    serie TINYINT NOT NULL,
+                    id_curso INT NULL,
+                    turma_entrada VARCHAR(64) NOT NULL DEFAULT '',
+                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                    UNIQUE KEY uq_turma_educuidar (turma_id),
+                    UNIQUE KEY uq_sigaa_curso_serie_entrada (cod_curso, serie, turma_entrada),
+                    INDEX idx_cod_serie (cod_curso, serie),
+                    INDEX idx_turma_id (turma_id)
+                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
+            );
         } catch (Throwable $e) {
             // sem permissão CREATE
         }
-        $this->schema_ok = true;
+        $this->schema_ok = $this->tabelaExiste();
+    }
+
+    private function tabelaExiste() {
+        try {
+            $stmt = $this->conn->query("SHOW TABLES LIKE " . $this->conn->quote($this->table));
+            return $stmt && $stmt->fetchColumn();
+        } catch (Throwable $e) {
+            return false;
+        }
     }
 
     public function listar() {
         $this->garantirSchema();
-        $stmt = $this->conn->query(
-            "SELECT v.*,
-                    t.ano_civil, t.ano_curso, t.curso_id,
-                    c.nome AS turma_curso_nome
-             FROM {$this->table} v
-             INNER JOIN turmas t ON t.id = v.turma_id
-             INNER JOIN cursos c ON c.id = t.curso_id
-             ORDER BY v.nome_curso ASC, v.serie ASC"
-        );
-        return $stmt ? ($stmt->fetchAll() ?: []) : [];
+        if (!$this->schema_ok) {
+            return [];
+        }
+        try {
+            $stmt = $this->conn->query(
+                "SELECT v.*,
+                        t.ano_civil, t.ano_curso, t.curso_id,
+                        c.nome AS turma_curso_nome
+                 FROM {$this->table} v
+                 INNER JOIN turmas t ON t.id = v.turma_id
+                 INNER JOIN cursos c ON c.id = t.curso_id
+                 ORDER BY v.nome_curso ASC, v.serie ASC"
+            );
+            return $stmt ? ($stmt->fetchAll() ?: []) : [];
+        } catch (Throwable $e) {
+            return [];
+        }
     }
 
     public function porTurmaId($turma_id) {
         $this->garantirSchema();
+        if (!$this->schema_ok) {
+            return null;
+        }
         $stmt = $this->conn->prepare(
             "SELECT * FROM {$this->table} WHERE turma_id = :tid LIMIT 1"
         );
@@ -58,6 +91,9 @@ class TurmaSigaaVinculo {
 
     public function porSigaa($cod_curso, $serie, $turma_entrada = '') {
         $this->garantirSchema();
+        if (!$this->schema_ok) {
+            return null;
+        }
         $stmt = $this->conn->prepare(
             "SELECT * FROM {$this->table}
              WHERE cod_curso = :cod AND serie = :serie AND turma_entrada = :te
@@ -76,6 +112,9 @@ class TurmaSigaaVinculo {
      */
     public function vincular($turma_id, array $sigaa) {
         $this->garantirSchema();
+        if (!$this->schema_ok) {
+            return false;
+        }
         $turma_id = (int) $turma_id;
         $cod = trim((string) ($sigaa['cod_curso'] ?? ''));
         $serie = (int) ($sigaa['serie'] ?? 0);
@@ -118,6 +157,9 @@ class TurmaSigaaVinculo {
 
     public function desvincular($turma_id) {
         $this->garantirSchema();
+        if (!$this->schema_ok) {
+            return false;
+        }
         $stmt = $this->conn->prepare(
             "DELETE FROM {$this->table} WHERE turma_id = :tid"
         );

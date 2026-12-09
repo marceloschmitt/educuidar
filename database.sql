@@ -537,7 +537,7 @@ CREATE TABLE IF NOT EXISTS turma_sigaa_vinculos (
     UNIQUE KEY uq_turma_educuidar (turma_id),
     UNIQUE KEY uq_sigaa_curso_serie_entrada (cod_curso, serie, turma_entrada),
     INDEX idx_cod_serie (cod_curso, serie),
-    FOREIGN KEY (turma_id) REFERENCES turmas(id) ON DELETE CASCADE
+    INDEX idx_turma_id (turma_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- Vínculo disciplina/turma SIGAA → usuário docente (dados da pessoa em users)
