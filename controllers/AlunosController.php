@@ -205,6 +205,10 @@ class AlunosController extends Controller {
             foreach ($jsonSigaa->listarTurmas(true) as $ts) {
                 $chave = $ts['chave'] ?? TurmaSigaaVinculo::chaveSigaa($ts['cod_curso'], $ts['serie'], '');
                 $v = $vinculoMap[$chave] ?? null;
+                // Só importa quem já tem turma EduCuidar vinculada
+                if (empty($v['turma_id'])) {
+                    continue;
+                }
                 $ts['vinculo'] = $v;
                 $turmas_sigaa_import[] = $ts;
             }
@@ -300,10 +304,13 @@ class AlunosController extends Controller {
         $vinculo = new TurmaSigaaVinculo($this->db);
         $v = $vinculo->porSigaa($cod, $serie, '');
         $turma_destino = $v && !empty($v['turma_id']) ? (int) $v['turma_id'] : 0;
-        // Permite forçar turma EduCuidar no formulário
         $turma_post = (int) ($_POST['turma_id'] ?? 0);
-        if ($turma_post > 0) {
-            $turma_destino = $turma_post;
+        if ($turma_post > 0 && $turma_destino > 0 && $turma_post === $turma_destino) {
+            // ok — turma do formulário confere com o vínculo
+        } elseif ($turma_destino < 1) {
+            $this->setError('Essa turma SIGAA ainda não está vinculada a uma turma EduCuidar. Faça o mapeamento em Turmas SIGAA.');
+            $this->redirect('alunos.php');
+            return;
         }
 
         $candidatos = $json->alunosDaTurma($cod, $serie);
@@ -345,9 +352,6 @@ class AlunosController extends Controller {
         $msg .= ", {$ja_existiam} já existiam no cadastro";
         if ($falhas > 0) {
             $msg .= ", {$falhas} falha(s)";
-        }
-        if ($turma_destino < 1) {
-            $msg .= '. Sem turma EduCuidar vinculada — cadastros criados sem associação de turma.';
         }
         if ($json->atualizadoEm()) {
             $msg .= ' (JSON de ' . $json->atualizadoEm() . ')';

@@ -584,9 +584,9 @@ window.ALUNOS_FILTROS = {
                             <?php endforeach; ?>
                         </select>
                         <?php if (empty($turmas_sigaa_import)): ?>
-                        <div class="form-text text-warning">Nenhuma turma integrada encontrada no JSON.</div>
+                        <div class="form-text text-warning">Nenhuma turma SIGAA vinculada. Mapeie em <a href="turmas_sigaa.php">Turmas SIGAA</a> antes de importar.</div>
                         <?php else: ?>
-                        <div class="form-text">Se houver vínculo em Turmas SIGAA, os novos alunos entram nessa turma EduCuidar.</div>
+                        <div class="form-text">Só aparecem turmas já vinculadas. Os novos alunos entram na turma EduCuidar correspondente.</div>
                         <?php endif; ?>
                     </div>
                     <input type="hidden" name="cod_curso" id="import_sigaa_cod_curso" value="">
