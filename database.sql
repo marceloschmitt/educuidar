@@ -117,12 +117,14 @@ CREATE TABLE IF NOT EXISTS users (
     email VARCHAR(100) UNIQUE NOT NULL,
     password VARCHAR(255) NULL,
     full_name VARCHAR(200) NOT NULL,
+    cpf VARCHAR(14) NULL,
     auth_type ENUM('local', 'ldap') NOT NULL DEFAULT 'local',
     ativo TINYINT(1) DEFAULT 1,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     INDEX idx_username (username),
     INDEX idx_email (email),
+    INDEX idx_cpf (cpf),
     INDEX idx_auth_type (auth_type),
     INDEX idx_ativo (ativo)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
@@ -521,7 +523,7 @@ CREATE TABLE IF NOT EXISTS periodos_horario (
     INDEX idx_turno (turno)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
--- Docentes por disciplina/turma SIGAA
+-- Vínculo disciplina/turma SIGAA → usuário docente (dados da pessoa em users)
 CREATE TABLE IF NOT EXISTS disciplina_docentes (
     id INT AUTO_INCREMENT PRIMARY KEY,
     turma_id INT NULL,
@@ -529,19 +531,16 @@ CREATE TABLE IF NOT EXISTS disciplina_docentes (
     disciplina_nome VARCHAR(255) NULL,
     curso_nome VARCHAR(255) NULL,
     id_turma_sigaa INT NOT NULL DEFAULT 0,
-    docente_nome VARCHAR(255) NOT NULL,
-    docente_email VARCHAR(255) NULL,
-    docente_cpf VARCHAR(14) NULL,
-    user_id INT NULL,
+    user_id INT NOT NULL,
     periodo_letivo VARCHAR(10) NULL,
     UNIQUE KEY uq_disciplina_docente_turma (
-        turma_id, codigo_disciplina, id_turma_sigaa, docente_nome, periodo_letivo
+        turma_id, codigo_disciplina, id_turma_sigaa, user_id, periodo_letivo
     ),
     INDEX idx_codigo_turma (codigo_disciplina, id_turma_sigaa),
     INDEX idx_turma_id (turma_id),
     INDEX idx_user_id (user_id),
     INDEX idx_periodo_letivo (periodo_letivo),
-    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE SET NULL
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- Registros feitos direto no prontuário de um tipo de usuário, sem criar evento

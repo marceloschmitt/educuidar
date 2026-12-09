@@ -42,6 +42,7 @@ from api_auth import (
     obter_access_token,
     ssl_context,
 )
+from inserir_professores import montar_professor
 from paths import DIR_PYTHON, garantir_diretorios
 from turno_turma import extrair_datas_detalhadas
 
@@ -51,6 +52,7 @@ CONCORRENCIA = 10
 CHAVE_GRADE_EM = "api_sigaa_grade_gerada_em"
 CHAVE_GRADE_RESUMO = "api_sigaa_grade_resumo"
 JSON_GRADE = DIR_PYTHON / "resposta_matriculas_grade.json"
+DOMINIO_EMAIL_PADRAO = "poa.ifrs.edu.br"
 
 
 def montar_url_matricula(base_url: str, matricula: str, periodo_letivo: str) -> str:
@@ -324,6 +326,13 @@ def garantir_tabelas(conn) -> None:
             )
         except Exception:
             pass
+        if not _coluna_existe(cur, "users", "cpf"):
+            cur.execute("ALTER TABLE users ADD COLUMN cpf VARCHAR(14) NULL")
+            try:
+                cur.execute("ALTER TABLE users ADD INDEX idx_cpf (cpf)")
+            except Exception:
+                pass
+
         cur.execute(
             """
             CREATE TABLE IF NOT EXISTS disciplina_docentes (
@@ -333,14 +342,11 @@ def garantir_tabelas(conn) -> None:
                 disciplina_nome VARCHAR(255) NULL,
                 curso_nome VARCHAR(255) NULL,
                 id_turma_sigaa INT NOT NULL DEFAULT 0,
-                docente_nome VARCHAR(255) NOT NULL,
-                docente_email VARCHAR(255) NULL,
-                docente_cpf VARCHAR(14) NULL,
-                user_id INT NULL,
+                user_id INT NOT NULL,
                 periodo_letivo VARCHAR(10) NULL,
                 UNIQUE KEY uq_disciplina_docente_turma (
                     turma_id, codigo_disciplina, id_turma_sigaa,
-                    docente_nome, periodo_letivo
+                    user_id, periodo_letivo
                 ),
                 INDEX idx_codigo_turma (codigo_disciplina, id_turma_sigaa),
                 INDEX idx_turma_id (turma_id),
@@ -357,7 +363,77 @@ def garantir_tabelas(conn) -> None:
                 )
             except Exception:
                 pass
+        _migrar_disciplina_docentes_para_user_id(cur)
     conn.commit()
+
+
+def _tipo_professor_id(cur) -> int | None:
+    cur.execute(
+        "SELECT id FROM user_types WHERE LOWER(TRIM(nome)) = 'professor' LIMIT 1"
+    )
+    row = cur.fetchone()
+    if not row:
+        return None
+    return int(row["id"] if isinstance(row, dict) else row[0])
+
+
+def _migrar_disciplina_docentes_para_user_id(cur) -> None:
+    """Converte snapshot antigo (nome/email/cpf) em user_id e remove colunas redundantes."""
+    if not _coluna_existe(cur, "disciplina_docentes", "docente_nome"):
+        return
+
+    cur.execute(
+        """
+        SELECT id, docente_nome, docente_email, docente_cpf, user_id
+        FROM disciplina_docentes
+        """
+    )
+    linhas = list(cur.fetchall())
+    tipo_id = _tipo_professor_id(cur)
+    for row in linhas:
+        rid = int(row["id"])
+        user_id = int(row["user_id"]) if row.get("user_id") else None
+        if not user_id:
+            user_id = garantir_usuario_docente(
+                cur,
+                nome=str(row.get("docente_nome") or ""),
+                email=str(row.get("docente_email") or ""),
+                cpf=str(row.get("docente_cpf") or ""),
+                tipo_usuario_id=tipo_id,
+            )
+        if user_id:
+            cur.execute(
+                "UPDATE disciplina_docentes SET user_id = %s WHERE id = %s",
+                (user_id, rid),
+            )
+        else:
+            cur.execute("DELETE FROM disciplina_docentes WHERE id = %s", (rid,))
+
+    try:
+        cur.execute("ALTER TABLE disciplina_docentes DROP INDEX uq_disciplina_docente_turma")
+    except Exception:
+        pass
+    for coluna in ("docente_nome", "docente_email", "docente_cpf"):
+        if _coluna_existe(cur, "disciplina_docentes", coluna):
+            cur.execute(f"ALTER TABLE disciplina_docentes DROP COLUMN {coluna}")
+    try:
+        cur.execute(
+            """
+            ALTER TABLE disciplina_docentes
+            ADD UNIQUE KEY uq_disciplina_docente_turma (
+                turma_id, codigo_disciplina, id_turma_sigaa, user_id, periodo_letivo
+            )
+            """
+        )
+    except Exception:
+        pass
+    # user_id passa a ser obrigatório no modelo novo
+    try:
+        cur.execute(
+            "ALTER TABLE disciplina_docentes MODIFY COLUMN user_id INT NOT NULL"
+        )
+    except Exception:
+        pass
 
 
 def _periodos_nums_str(nums: list[int]) -> str:
@@ -512,20 +588,124 @@ def extrair_docentes_do_registro(
     return list(vistos.values())
 
 
-def _mapear_users(conn) -> tuple[dict[str, int], dict[str, int]]:
+def _mapear_users(conn) -> tuple[dict[str, int], dict[str, int], dict[str, int]]:
+    por_cpf: dict[str, int] = {}
     por_email: dict[str, int] = {}
     por_nome: dict[str, int] = {}
     with conn.cursor() as cur:
-        cur.execute("SELECT id, email, full_name FROM users")
+        cur.execute("SELECT id, email, full_name, cpf FROM users")
         for row in cur.fetchall():
             uid = int(row["id"])
+            cpf = re.sub(r"\D", "", str(row.get("cpf") or ""))
+            if cpf:
+                por_cpf[cpf] = uid
             email = str(row.get("email") or "").strip().lower()
             if email:
                 por_email[email] = uid
             nome = str(row.get("full_name") or "").strip().lower()
             if nome:
                 por_nome[nome] = uid
-    return por_email, por_nome
+    return por_cpf, por_email, por_nome
+
+
+def garantir_usuario_docente(
+    cur,
+    *,
+    nome: str,
+    email: str,
+    cpf: str,
+    tipo_usuario_id: int | None,
+    cache: dict[str, dict[str, int]] | None = None,
+) -> int | None:
+    """Garante um usuário LDAP para o docente e devolve o user_id."""
+    nome = str(nome or "").strip()
+    if nome == "":
+        return None
+    email_bruto = str(email or "").strip().lower()
+    cpf_limpo = re.sub(r"\D", "", str(cpf or ""))
+    dados = montar_professor(nome, email_bruto, DOMINIO_EMAIL_PADRAO)
+    if not dados["username"]:
+        return None
+
+    por_cpf = (cache or {}).setdefault("cpf", {})
+    por_email = (cache or {}).setdefault("email", {})
+    por_nome = (cache or {}).setdefault("nome", {})
+    por_username = (cache or {}).setdefault("username", {})
+
+    if not cache:
+        cur.execute("SELECT id, email, full_name, cpf, username FROM users")
+        for row in cur.fetchall():
+            uid = int(row["id"])
+            c = re.sub(r"\D", "", str(row.get("cpf") or ""))
+            if c:
+                por_cpf[c] = uid
+            e = str(row.get("email") or "").strip().lower()
+            if e:
+                por_email[e] = uid
+            n = str(row.get("full_name") or "").strip().lower()
+            if n:
+                por_nome[n] = uid
+            u = str(row.get("username") or "").strip().lower()
+            if u:
+                por_username[u] = uid
+
+    user_id = None
+    if cpf_limpo and cpf_limpo in por_cpf:
+        user_id = por_cpf[cpf_limpo]
+    elif dados["email"] and dados["email"] in por_email:
+        user_id = por_email[dados["email"]]
+    elif dados["nome"].lower() in por_nome:
+        user_id = por_nome[dados["nome"].lower()]
+    elif dados["username"].lower() in por_username:
+        user_id = por_username[dados["username"].lower()]
+
+    if user_id:
+        if cpf_limpo:
+            cur.execute(
+                "UPDATE users SET cpf = COALESCE(NULLIF(cpf, ''), %s) WHERE id = %s",
+                (cpf_limpo, user_id),
+            )
+            por_cpf[cpf_limpo] = user_id
+        return user_id
+
+    username = dados["username"]
+    email_final = dados["email"]
+    # Evita colisão de username/email únicos
+    base_user = username
+    n = 2
+    while username.lower() in por_username:
+        username = f"{base_user}{n}"
+        n += 1
+    base_email = email_final
+    n = 2
+    while email_final.lower() in por_email:
+        local, _, dominio = base_email.partition("@")
+        email_final = f"{local}{n}@{dominio}" if dominio else f"{base_email}{n}"
+        n += 1
+
+    cur.execute(
+        """
+        INSERT INTO users (username, email, password, full_name, cpf, auth_type)
+        VALUES (%s, %s, NULL, %s, %s, 'ldap')
+        """,
+        (username, email_final, dados["nome"], cpf_limpo or None),
+    )
+    user_id = int(cur.lastrowid)
+    if tipo_usuario_id:
+        cur.execute(
+            """
+            INSERT IGNORE INTO user_user_types (user_id, user_type_id)
+            VALUES (%s, %s)
+            """,
+            (user_id, tipo_usuario_id),
+        )
+
+    por_username[username.lower()] = user_id
+    por_email[email_final.lower()] = user_id
+    por_nome[dados["nome"].lower()] = user_id
+    if cpf_limpo:
+        por_cpf[cpf_limpo] = user_id
+    return user_id
 
 
 def _ano_corrente(conn) -> int:
@@ -550,7 +730,6 @@ def gravar(
     data_min: date | None = None,
     data_max: date | None = None,
 ) -> dict[str, int]:
-    por_email, por_nome = _mapear_users(conn)
     with conn.cursor() as cur:
         cur.execute(
             "DELETE FROM disciplina_aulas WHERE periodo_letivo = %s OR periodo_letivo IS NULL",
@@ -575,32 +754,75 @@ def gravar(
             )
 
         docentes_gravados = 0
-        vinculados = 0
+        usuarios_criados = 0
         if docentes:
+            tipo_id = _tipo_professor_id(cur)
+            cache: dict[str, dict[str, int]] = {"cpf": {}, "email": {}, "nome": {}, "username": {}}
+            cur.execute("SELECT id, email, full_name, cpf, username FROM users")
+            for row in cur.fetchall():
+                uid = int(row["id"])
+                c = re.sub(r"\D", "", str(row.get("cpf") or ""))
+                if c:
+                    cache["cpf"][c] = uid
+                e = str(row.get("email") or "").strip().lower()
+                if e:
+                    cache["email"][e] = uid
+                n = str(row.get("full_name") or "").strip().lower()
+                if n:
+                    cache["nome"][n] = uid
+                u = str(row.get("username") or "").strip().lower()
+                if u:
+                    cache["username"][u] = uid
+
+            vistos: set[tuple] = set()
             linhas = []
+            usuarios_antes = set(cache["username"].values())
             for d in docentes:
-                user_id = None
-                email = (d.get("docente_email") or "").strip().lower()
-                if email and email in por_email:
-                    user_id = por_email[email]
-                elif d["docente_nome"].strip().lower() in por_nome:
-                    user_id = por_nome[d["docente_nome"].strip().lower()]
-                if user_id:
-                    vinculados += 1
-                linhas.append({**d, "user_id": user_id, "periodo_letivo": periodo_letivo})
-            cur.executemany(
-                """
-                INSERT INTO disciplina_docentes
-                    (turma_id, codigo_disciplina, disciplina_nome, curso_nome, id_turma_sigaa,
-                     docente_nome, docente_email, docente_cpf, user_id, periodo_letivo)
-                VALUES
-                    (%(turma_id)s, %(codigo_disciplina)s, %(disciplina_nome)s, %(curso_nome)s,
-                     %(id_turma_sigaa)s, %(docente_nome)s, %(docente_email)s,
-                     %(docente_cpf)s, %(user_id)s, %(periodo_letivo)s)
-                """,
-                linhas,
-            )
+                user_id = garantir_usuario_docente(
+                    cur,
+                    nome=str(d.get("docente_nome") or ""),
+                    email=str(d.get("docente_email") or ""),
+                    cpf=str(d.get("docente_cpf") or ""),
+                    tipo_usuario_id=tipo_id,
+                    cache=cache,
+                )
+                if not user_id:
+                    continue
+                chave = (
+                    d.get("turma_id"),
+                    d.get("codigo_disciplina"),
+                    d.get("id_turma_sigaa"),
+                    user_id,
+                    periodo_letivo,
+                )
+                if chave in vistos:
+                    continue
+                vistos.add(chave)
+                linhas.append(
+                    {
+                        "turma_id": d.get("turma_id"),
+                        "codigo_disciplina": d.get("codigo_disciplina"),
+                        "disciplina_nome": d.get("disciplina_nome"),
+                        "curso_nome": d.get("curso_nome"),
+                        "id_turma_sigaa": d.get("id_turma_sigaa"),
+                        "user_id": user_id,
+                        "periodo_letivo": periodo_letivo,
+                    }
+                )
+            if linhas:
+                cur.executemany(
+                    """
+                    INSERT INTO disciplina_docentes
+                        (turma_id, codigo_disciplina, disciplina_nome, curso_nome,
+                         id_turma_sigaa, user_id, periodo_letivo)
+                    VALUES
+                        (%(turma_id)s, %(codigo_disciplina)s, %(disciplina_nome)s,
+                         %(curso_nome)s, %(id_turma_sigaa)s, %(user_id)s, %(periodo_letivo)s)
+                    """,
+                    linhas,
+                )
             docentes_gravados = len(linhas)
+            usuarios_criados = len(set(cache["username"].values()) - usuarios_antes)
 
         agora = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         disciplinas = len({(a["turma_id"], a["codigo_disciplina"]) for a in aulas})
@@ -608,8 +830,10 @@ def gravar(
         resumo = (
             f"{turmas_ok} turma(s) EduCuidar, {disciplinas} disciplina(s), "
             f"{dias} dia(s), {len(aulas)} encontro(s), "
-            f"{docentes_gravados} docente(s) ({vinculados} com usuário)"
+            f"{docentes_gravados} vínculo(s) docente"
         )
+        if usuarios_criados:
+            resumo += f", {usuarios_criados} usuário(s) novo(s)"
         if data_min and data_max:
             resumo += f"; janela {data_min.isoformat()}→{data_max.isoformat()}"
         if turmas_sem_match:
@@ -634,7 +858,8 @@ def gravar(
         "turmas_ok": turmas_ok,
         "turmas_sem_match": turmas_sem_match,
         "docentes": docentes_gravados,
-        "docentes_vinculados": vinculados,
+        "docentes_vinculados": docentes_gravados,
+        "usuarios_criados": usuarios_criados,
     }
 
 
@@ -881,7 +1106,12 @@ def main() -> int:
             f"Grade gravada: {stats['turmas_ok']} turma(s), "
             f"{stats['disciplinas']} disciplinas, {stats['dias']} dias, "
             f"{stats['encontros']} encontros; "
-            f"{stats['docentes']} docentes ({stats['docentes_vinculados']} com usuário)."
+            f"{stats['docentes']} vínculo(s) docente"
+            + (
+                f", {stats['usuarios_criados']} usuário(s) novo(s)."
+                if stats.get("usuarios_criados")
+                else "."
+            )
         )
         if stats["turmas_sem_match"]:
             print(

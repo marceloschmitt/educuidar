@@ -1,37 +1,25 @@
 #!/usr/bin/env python3
-"""Insere no EduCuidar os professores dos cursos integrados (SIGAA).
+"""Insere usuários a partir dos docentes retornados pelo SIGAA.
 
-Consulta a API de matriculados filtrando pelo nível do curso (N = integrado
-ao ensino médio), monta nome, username e e-mail de cada docente e cria no
-banco, com autenticação LDAP, os que ainda não existem. Usuários que já
-existem não são alterados.
-
-Um professor é considerado existente quando o username, o e-mail ou o nome
-completo já estão cadastrados em users.
-
-Requisitos:
-  - Credenciais em Configurações → API SIGAA (exceto com --arquivo)
-  - pymysql e acesso ao MySQL (config/config.php)
+Consulta o SIGAA por matrícula (mesmo formato da grade: com disciplinas e
+docentes), deduplica os docentes e cria em `users` (LDAP) os que ainda não
+existem, no tipo de usuário informado. Quem já existe não é alterado (só
+recebe o tipo, se ainda não tiver).
 
 Uso:
     python3 inserir_professores.py
     python3 inserir_professores.py --dry-run
     python3 inserir_professores.py --tipo-usuario Professor
-    python3 inserir_professores.py --arquivo resposta_matriculados.json
 """
 
 from __future__ import annotations
 
 import argparse
-import json
 import re
 import sys
 import unicodedata
-from pathlib import Path
 from typing import Any
 from urllib.error import HTTPError, URLError
-from urllib.parse import urlencode
-from urllib.request import Request, urlopen
 
 try:
     import pymysql
@@ -39,18 +27,10 @@ except ImportError:
     print("Instale o pacote pymysql: pip install pymysql", file=sys.stderr)
     sys.exit(1)
 
-from api_auth import (
-    DEFAULTS,
-    USER_AGENT,
-    carregar_config_api,
-    carregar_config_mysql,
-    obter_access_token,
-    ssl_context,
-)
+from api_auth import carregar_config_api, carregar_config_mysql
 
-DOMINIO_EMAIL_PADRAO = "poa.ifrs.edu.br"
 TIPO_USUARIO_PADRAO = "Professor"
-TIMEOUT_SEGUNDOS = 180
+DOMINIO_EMAIL_PADRAO = "poa.ifrs.edu.br"
 PARTICULAS = {"de", "da", "do", "das", "dos", "e"}
 
 
@@ -89,76 +69,17 @@ def primeiro_e_ultimo(nome: str) -> tuple[str, str]:
 
 
 def montar_professor(nome_api: str, email_api: str, dominio: str) -> dict[str, str]:
+    """Usado também por importar_grade ao criar usuários a partir do SIGAA."""
     nome = formatar_nome(nome_api)
     primeiro, ultimo = primeiro_e_ultimo(nome)
     email = email_api.strip().lower()
     if not email.endswith(f"@{dominio.lower()}"):
-        email = f"{primeiro}.{ultimo}@{dominio}"
+        email = f"{primeiro}.{ultimo}@{dominio}" if primeiro and ultimo else email
     return {
         "nome": nome,
         "username": f"{primeiro}{ultimo}",
         "email": email,
     }
-
-
-def montar_url(base_url: str, unidade: str, curso_nivel: str) -> str:
-    parametros = urlencode(
-        {"unidade": unidade, "matriculado": "sim", "curso_nivel": curso_nivel}
-    )
-    return f"{base_url.rstrip('/')}/api/v1/sig/sigaa/matriculados?{parametros}"
-
-
-def consultar_api(unidade: str, curso_nivel: str) -> Any:
-    env = carregar_config_api()
-    base_url = env.get("API_BASE_URL") or DEFAULTS["api_sigaa_base_url"]
-    token = obter_access_token(env)
-    request = Request(
-        montar_url(base_url, unidade, curso_nivel),
-        headers={
-            "Accept": "application/json",
-            "Authorization": f"Bearer {token}",
-            "User-Agent": USER_AGENT,
-        },
-        method="GET",
-    )
-    with urlopen(request, timeout=TIMEOUT_SEGUNDOS, context=ssl_context(env)) as response:
-        return json.loads(response.read().decode("utf-8"))
-
-
-def registros_da_resposta(dados: Any) -> list[dict[str, Any]]:
-    if isinstance(dados, dict) and isinstance(dados.get("data"), list):
-        dados = dados["data"]
-    elif isinstance(dados, dict):
-        dados = list(dados.values())
-    if not isinstance(dados, list):
-        raise ValueError("Formato inesperado: esperava mapa ou lista de matrículas.")
-    return [r for r in dados if isinstance(r, dict)]
-
-
-def extrair_professores(
-    registros: list[dict[str, Any]], curso_nivel: str, dominio: str
-) -> list[dict[str, str]]:
-    nivel = curso_nivel.strip().upper()
-    por_chave: dict[str, dict[str, str]] = {}
-    for registro in registros:
-        nivel_registro = str(registro.get("curso_nivel") or "").strip().upper()
-        if nivel and nivel_registro and nivel_registro != nivel:
-            continue
-        for disciplina in registro.get("disciplinas") or []:
-            if not isinstance(disciplina, dict):
-                continue
-            for docente in disciplina.get("docentes") or []:
-                if not isinstance(docente, dict):
-                    continue
-                nome = str(docente.get("docente") or "").strip()
-                if nome == "":
-                    continue
-                cpf = re.sub(r"\D", "", str(docente.get("cpf_docente") or ""))
-                chave = cpf or chave_ordenacao(nome)
-                if chave not in por_chave:
-                    email_api = str(docente.get("email_docente") or "")
-                    por_chave[chave] = montar_professor(nome, email_api, dominio)
-    return sorted(por_chave.values(), key=lambda p: chave_ordenacao(p["nome"]))
 
 
 def buscar_tipo_usuario(conn, tipo: str) -> dict[str, Any]:
@@ -177,22 +98,93 @@ def buscar_tipo_usuario(conn, tipo: str) -> dict[str, Any]:
     )
 
 
+def coletar_docentes_sigaa(conn, periodo: str, dominio: str) -> list[dict[str, Any]]:
+    """Consulta o SIGAA (por matrícula representante) e devolve docentes únicos."""
+    # Import tardio evita ciclo com importar_grade (que importa montar_professor daqui).
+    from importar_grade import (
+        _ano_corrente,
+        consultar_representantes,
+        extrair_docentes_do_registro,
+        turmas_com_representante,
+    )
+
+    env = carregar_config_api()
+    if not periodo:
+        periodo = (env.get("API_PERIODO_LETIVO") or "").strip()
+    if not periodo:
+        raise ValueError(
+            "Período letivo não configurado (Configurações → API SIGAA)."
+        )
+
+    ano = _ano_corrente(conn)
+    representantes = turmas_com_representante(conn, ano)
+    if not representantes:
+        raise ValueError(
+            f"Nenhuma turma EduCuidar com aluno matriculado no ano {ano}."
+        )
+
+    print(
+        f"Consultando SIGAA: {len(representantes)} turma(s), período {periodo}..."
+    )
+    resultados = consultar_representantes(env, representantes, periodo)
+    ok = sum(1 for r in resultados if r.get("registro"))
+    print(f"Respostas com docentes/disciplinas: {ok}/{len(resultados)}")
+
+    por_chave: dict[str, dict[str, Any]] = {}
+    for item in resultados:
+        registro = item.get("registro")
+        if not isinstance(registro, dict):
+            continue
+        turma_id = int((item.get("representante") or {}).get("turma_id") or 0)
+        for doc in extrair_docentes_do_registro(registro, turma_id):
+            nome = str(doc.get("docente_nome") or "").strip()
+            if nome == "":
+                continue
+            cpf = re.sub(r"\D", "", str(doc.get("docente_cpf") or ""))
+            chave = cpf or chave_ordenacao(nome)
+            if chave in por_chave:
+                continue
+            email = str(doc.get("docente_email") or "")
+            dados = montar_professor(nome, email, dominio)
+            por_chave[chave] = {
+                "nome": dados["nome"],
+                "username": dados["username"],
+                "email": dados["email"],
+                "cpf": cpf,
+                "email_api": email,
+            }
+    return sorted(por_chave.values(), key=lambda p: chave_ordenacao(p["nome"]))
+
+
 def carregar_usuarios(conn) -> list[dict[str, Any]]:
     with conn.cursor() as cur:
-        cur.execute("SELECT id, username, email, full_name FROM users")
+        cols = "id, username, email, full_name"
+        cur.execute(
+            """
+            SELECT COUNT(*) AS n FROM information_schema.COLUMNS
+            WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'users' AND COLUMN_NAME = 'cpf'
+            """
+        )
+        row = cur.fetchone()
+        if int(row["n"] if isinstance(row, dict) else row[0]) > 0:
+            cols += ", cpf"
+        cur.execute(f"SELECT {cols} FROM users")
         return list(cur.fetchall())
 
 
 def encontrar_existente(
-    professor: dict[str, str],
+    professor: dict[str, Any],
+    por_cpf: dict[str, dict[str, Any]],
     por_username: dict[str, dict[str, Any]],
     por_email: dict[str, dict[str, Any]],
     por_nome: dict[str, dict[str, Any]],
 ) -> tuple[str, dict[str, Any]] | None:
+    cpf = re.sub(r"\D", "", str(professor.get("cpf") or ""))
     candidatos = (
-        ("username", por_username.get(professor["username"].lower())),
-        ("e-mail", por_email.get(professor["email"].lower())),
-        ("nome", por_nome.get(chave_nome(professor["nome"]))),
+        ("cpf", por_cpf.get(cpf) if cpf else None),
+        ("username", por_username.get(str(professor["username"]).lower())),
+        ("e-mail", por_email.get(str(professor["email"]).lower())),
+        ("nome", por_nome.get(chave_nome(str(professor["nome"])))),
     )
     for motivo, usuario in candidatos:
         if usuario:
@@ -200,43 +192,89 @@ def encontrar_existente(
     return None
 
 
+def garantir_tipo_usuario(cur, user_id: int, tipo_id: int) -> None:
+    cur.execute(
+        """
+        INSERT IGNORE INTO user_user_types (user_id, user_type_id)
+        VALUES (%s, %s)
+        """,
+        (user_id, tipo_id),
+    )
+
+
 def inserir_professores(
-    conn, professores: list[dict[str, str]], tipo_id: int, dry_run: bool
-) -> tuple[list[dict[str, str]], list[tuple[dict[str, str], str, dict[str, Any]]]]:
+    conn,
+    professores: list[dict[str, Any]],
+    tipo_id: int,
+    dry_run: bool,
+) -> tuple[list[dict[str, Any]], list[tuple[dict[str, Any], str, dict[str, Any]]]]:
+    from importar_grade import garantir_usuario_docente
+
     usuarios = carregar_usuarios(conn)
+    por_cpf: dict[str, dict[str, Any]] = {}
     por_username = {str(u["username"] or "").lower(): u for u in usuarios}
     por_email = {str(u["email"] or "").lower(): u for u in usuarios}
     por_nome = {chave_nome(str(u["full_name"] or "")): u for u in usuarios}
+    for u in usuarios:
+        cpf = re.sub(r"\D", "", str(u.get("cpf") or ""))
+        if cpf:
+            por_cpf[cpf] = u
 
-    adicionados: list[dict[str, str]] = []
-    existentes: list[tuple[dict[str, str], str, dict[str, Any]]] = []
+    adicionados: list[dict[str, Any]] = []
+    existentes: list[tuple[dict[str, Any], str, dict[str, Any]]] = []
 
     with conn.cursor() as cur:
+        cache: dict[str, dict[str, int]] = {
+            "cpf": {c: int(u["id"]) for c, u in por_cpf.items()},
+            "email": {e: int(u["id"]) for e, u in por_email.items() if u.get("id")},
+            "nome": {
+                chave_nome(str(u.get("full_name") or "")): int(u["id"])
+                for u in usuarios
+                if u.get("id") and str(u.get("full_name") or "").strip()
+            },
+            "username": {u: int(row["id"]) for u, row in por_username.items() if row.get("id")},
+        }
+
         for professor in professores:
-            if not professor["username"]:
+            if not professor.get("username"):
                 continue
-            encontrado = encontrar_existente(professor, por_username, por_email, por_nome)
+            encontrado = encontrar_existente(
+                professor, por_cpf, por_username, por_email, por_nome
+            )
             if encontrado:
-                existentes.append((professor, encontrado[0], encontrado[1]))
+                motivo, usuario = encontrado
+                existentes.append((professor, motivo, usuario))
+                if not dry_run and usuario.get("id"):
+                    garantir_tipo_usuario(cur, int(usuario["id"]), tipo_id)
                 continue
 
-            if not dry_run:
-                cur.execute(
-                    """
-                    INSERT INTO users (username, email, password, full_name, auth_type)
-                    VALUES (%s, %s, NULL, %s, 'ldap')
-                    """,
-                    (professor["username"], professor["email"], professor["nome"]),
-                )
-                cur.execute(
-                    "INSERT INTO user_user_types (user_id, user_type_id) VALUES (%s, %s)",
-                    (cur.lastrowid, tipo_id),
-                )
+            if dry_run:
+                adicionados.append(professor)
+                continue
 
-            novo = {"username": professor["username"], "email": professor["email"]}
+            user_id = garantir_usuario_docente(
+                cur,
+                nome=professor["nome"],
+                email=str(professor.get("email_api") or professor.get("email") or ""),
+                cpf=str(professor.get("cpf") or ""),
+                tipo_usuario_id=tipo_id,
+                cache=cache,
+            )
+            if not user_id:
+                continue
+            garantir_tipo_usuario(cur, user_id, tipo_id)
+            novo = {
+                "id": user_id,
+                "username": professor["username"],
+                "email": professor["email"],
+                "full_name": professor["nome"],
+            }
             por_username[professor["username"].lower()] = novo
             por_email[professor["email"].lower()] = novo
             por_nome[chave_nome(professor["nome"])] = novo
+            cpf = re.sub(r"\D", "", str(professor.get("cpf") or ""))
+            if cpf:
+                por_cpf[cpf] = novo
             adicionados.append(professor)
 
     if dry_run:
@@ -246,38 +284,40 @@ def inserir_professores(
     return adicionados, existentes
 
 
-def imprimir_tabela(professores: list[dict[str, str]]) -> None:
+def imprimir_tabela(professores: list[dict[str, Any]]) -> None:
     colunas = ("nome", "username", "email")
-    larguras = {c: max([len(c)] + [len(p[c]) for p in professores]) for c in colunas}
+    larguras = {
+        c: max([len(c)] + [len(str(p.get(c) or "")) for p in professores]) for c in colunas
+    }
     print("  ".join(c.capitalize().ljust(larguras[c]) for c in colunas).rstrip())
     print("  ".join("-" * larguras[c] for c in colunas))
     for professor in professores:
-        print("  ".join(professor[c].ljust(larguras[c]) for c in colunas).rstrip())
+        print(
+            "  ".join(str(professor.get(c) or "").ljust(larguras[c]) for c in colunas).rstrip()
+        )
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(
-        description="Insere os professores dos cursos integrados que ainda não existem."
+        description="Consulta o SIGAA e cadastra docentes que ainda não existem como usuários."
     )
-    parser.add_argument("--unidade", default="31", help="Código da unidade no SIGAA (padrão: 31).")
-    parser.add_argument("--curso-nivel", default="N", help="Nível do curso (padrão: N = integrado).")
     parser.add_argument(
         "--tipo-usuario",
         default=TIPO_USUARIO_PADRAO,
-        help=f"Nome ou id do tipo de usuário dos novos professores (padrão: {TIPO_USUARIO_PADRAO}).",
+        help=f"Nome ou id do tipo dos novos usuários (padrão: {TIPO_USUARIO_PADRAO}).",
+    )
+    parser.add_argument(
+        "--periodo",
+        default="",
+        help="Período letivo AAAA/S (padrão: configuracoes.api_sigaa_periodo_letivo).",
     )
     parser.add_argument(
         "--dominio",
         default=DOMINIO_EMAIL_PADRAO,
         help=(
-            "Domínio do e-mail: usa o e-mail da API quando for deste domínio, "
+            "Domínio do e-mail: usa o e-mail do SIGAA quando for deste domínio, "
             f"senão gera primeiro.ultimo@dominio (padrão: {DOMINIO_EMAIL_PADRAO})."
         ),
-    )
-    parser.add_argument(
-        "--arquivo",
-        type=Path,
-        help="Lê uma resposta de matriculados já salva em vez de consultar a API.",
     )
     parser.add_argument(
         "--dry-run",
@@ -287,17 +327,12 @@ def main() -> int:
     args = parser.parse_args()
 
     conn = None
+    professores: list[dict[str, Any]] = []
+    tipo: dict[str, Any] | None = None
     try:
         conn = pymysql.connect(**carregar_config_mysql())
         tipo = buscar_tipo_usuario(conn, args.tipo_usuario.strip())
-
-        if args.arquivo:
-            dados = json.loads(args.arquivo.read_text(encoding="utf-8"))
-        else:
-            dados = consultar_api(args.unidade, args.curso_nivel)
-        professores = extrair_professores(
-            registros_da_resposta(dados), args.curso_nivel, args.dominio
-        )
+        professores = coletar_docentes_sigaa(conn, args.periodo.strip(), args.dominio)
         adicionados, existentes = inserir_professores(
             conn, professores, int(tipo["id"]), args.dry_run
         )
@@ -316,22 +351,26 @@ def main() -> int:
             conn.rollback()
         print(f"Erro no banco de dados: {error}", file=sys.stderr)
         return 1
-    except (OSError, ValueError, RuntimeError, json.JSONDecodeError) as error:
+    except (OSError, ValueError, RuntimeError) as error:
         print(f"Erro: {error}", file=sys.stderr)
         return 1
     finally:
         if conn:
             conn.close()
 
+    assert tipo is not None
     acao = "seriam adicionados" if args.dry_run else "adicionados"
-    print(f"Professores encontrados na API: {len(professores)}")
+    print()
+    print(f"Docentes encontrados no SIGAA: {len(professores)}")
     print(f"Tipo de usuário: {tipo['nome']} | Autenticação: LDAP")
     print()
-    if adicionados:
-        print(f"Professores {acao} ({len(adicionados)}):")
+    if not professores:
+        print("Nenhum docente retornado pelo SIGAA para as turmas consultadas.")
+    elif adicionados:
+        print(f"Usuários {acao} ({len(adicionados)}):")
         imprimir_tabela(adicionados)
     else:
-        print("Nenhum professor novo: todos já estão cadastrados.")
+        print("Nenhum usuário novo: todos os docentes do SIGAA já estão cadastrados.")
 
     diferentes = [
         (p, motivo, u)
@@ -342,9 +381,15 @@ def main() -> int:
     print(f"Já cadastrados (não alterados): {len(existentes)}")
     if diferentes:
         print()
-        print("Atenção: username ou e-mail já usados por um usuário com outro nome:")
+        print("Atenção: username, e-mail ou CPF já usados por um usuário com outro nome:")
         for professor, motivo, usuario in diferentes:
-            valor = professor["username"] if motivo == "username" else professor["email"]
+            valor = (
+                professor.get("cpf")
+                if motivo == "cpf"
+                else professor["username"]
+                if motivo == "username"
+                else professor["email"]
+            )
             print(
                 f"  {professor['nome']} ({motivo} {valor})"
                 f" -> usuário existente: {usuario.get('full_name')}"

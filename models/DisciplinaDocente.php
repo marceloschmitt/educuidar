@@ -1,6 +1,6 @@
 <?php
 /**
- * Docentes por disciplina/turma SIGAA (importados com a grade).
+ * Vínculo disciplina/turma SIGAA → usuário docente (dados em users).
  */
 
 class DisciplinaDocente {
@@ -19,17 +19,28 @@ class DisciplinaDocente {
         try {
             $sql = @file_get_contents(__DIR__ . '/../sql/disciplina_docentes.sql');
             if ($sql !== false) {
-                // Remove FK para instalação sem users ainda / ambientes restritos
                 $sql = preg_replace('/,\s*FOREIGN KEY\s*\([^)]+\)\s*REFERENCES[^,)]+/i', '', $sql);
                 $sql = preg_replace('/^\s*--.*$/m', '', $sql);
                 foreach (array_filter(array_map('trim', explode(';', $sql))) as $comando) {
                     $this->conn->exec($comando);
                 }
             }
+            $this->garantirColunaUsersCpf();
+            $this->garantirColunaTurmaId();
         } catch (Throwable $e) {
             // sem permissão CREATE
         }
         $this->schema_ok = true;
+    }
+
+    private function selectComUsuario() {
+        return "SELECT dd.*,
+                       u.full_name AS docente_nome,
+                       u.email AS docente_email,
+                       u.cpf AS docente_cpf,
+                       u.username AS docente_username
+                FROM {$this->table} dd
+                INNER JOIN users u ON u.id = dd.user_id";
     }
 
     /**
@@ -39,9 +50,9 @@ class DisciplinaDocente {
     public function porCursoTurma($curso_nome, $id_turma_sigaa) {
         $this->garantirSchema();
         $stmt = $this->conn->prepare(
-            "SELECT * FROM {$this->table}
-             WHERE curso_nome = :curso AND id_turma_sigaa = :id_turma
-             ORDER BY codigo_disciplina ASC, docente_nome ASC"
+            $this->selectComUsuario() . "
+             WHERE dd.curso_nome = :curso AND dd.id_turma_sigaa = :id_turma
+             ORDER BY dd.codigo_disciplina ASC, u.full_name ASC"
         );
         $stmt->bindValue(':curso', (string) $curso_nome);
         $stmt->bindValue(':id_turma', (int) $id_turma_sigaa, PDO::PARAM_INT);
@@ -56,9 +67,9 @@ class DisciplinaDocente {
     public function porCurso($curso_nome) {
         $this->garantirSchema();
         $stmt = $this->conn->prepare(
-            "SELECT * FROM {$this->table}
-             WHERE curso_nome = :curso
-             ORDER BY codigo_disciplina ASC, docente_nome ASC"
+            $this->selectComUsuario() . "
+             WHERE dd.curso_nome = :curso
+             ORDER BY dd.codigo_disciplina ASC, u.full_name ASC"
         );
         $stmt->bindValue(':curso', (string) $curso_nome);
         $stmt->execute();
@@ -71,11 +82,10 @@ class DisciplinaDocente {
      */
     public function porTurmaEducuidar($turma_id) {
         $this->garantirSchema();
-        $this->garantirColunaTurmaId();
         $stmt = $this->conn->prepare(
-            "SELECT * FROM {$this->table}
-             WHERE turma_id = :turma_id
-             ORDER BY codigo_disciplina ASC, docente_nome ASC"
+            $this->selectComUsuario() . "
+             WHERE dd.turma_id = :turma_id
+             ORDER BY dd.codigo_disciplina ASC, u.full_name ASC"
         );
         $stmt->bindValue(':turma_id', (int) $turma_id, PDO::PARAM_INT);
         $stmt->execute();
@@ -88,7 +98,6 @@ class DisciplinaDocente {
      */
     public function turmaIdsPorUserId($user_id) {
         $this->garantirSchema();
-        $this->garantirColunaTurmaId();
         $user_id = (int) $user_id;
         if ($user_id < 1) {
             return [];
@@ -127,6 +136,23 @@ class DisciplinaDocente {
         }
     }
 
+    private function garantirColunaUsersCpf() {
+        try {
+            $stmt = $this->conn->prepare(
+                "SELECT COUNT(*) FROM information_schema.COLUMNS
+                 WHERE TABLE_SCHEMA = DATABASE()
+                   AND TABLE_NAME = 'users'
+                   AND COLUMN_NAME = 'cpf'"
+            );
+            $stmt->execute();
+            if ((int) $stmt->fetchColumn() === 0) {
+                $this->conn->exec("ALTER TABLE users ADD COLUMN cpf VARCHAR(14) NULL");
+            }
+        } catch (Throwable $e) {
+            // ignore
+        }
+    }
+
     /**
      * Docentes das turmas SIGAA informadas.
      * @param list<array{codigo_disciplina:string,id_turma_sigaa:int}> $turmas
@@ -141,11 +167,11 @@ class DisciplinaDocente {
         $conds = [];
         $params = [];
         foreach ($turmas as $i => $t) {
-            $conds[] = "(codigo_disciplina = ? AND id_turma_sigaa = ?)";
+            $conds[] = "(dd.codigo_disciplina = ? AND dd.id_turma_sigaa = ?)";
             $params[] = (string) ($t['codigo_disciplina'] ?? '');
             $params[] = (int) ($t['id_turma_sigaa'] ?? 0);
         }
-        $sql = "SELECT * FROM {$this->table} WHERE " . implode(' OR ', $conds);
+        $sql = $this->selectComUsuario() . ' WHERE ' . implode(' OR ', $conds);
         $stmt = $this->conn->prepare($sql);
         $stmt->execute($params);
         return $stmt->fetchAll() ?: [];
@@ -157,7 +183,7 @@ class DisciplinaDocente {
             $stmt = $this->conn->query(
                 "SELECT COUNT(*) AS total,
                         COUNT(DISTINCT codigo_disciplina) AS disciplinas,
-                        SUM(CASE WHEN user_id IS NOT NULL THEN 1 ELSE 0 END) AS vinculados
+                        COUNT(DISTINCT user_id) AS vinculados
                  FROM {$this->table}"
             );
             $row = $stmt ? $stmt->fetch() : null;

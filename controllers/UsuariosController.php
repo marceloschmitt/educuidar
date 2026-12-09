@@ -36,6 +36,9 @@ class UsuariosController extends Controller {
 
         $user_types = $this->user->getUserTypes();
         $cursos = (new Curso($this->db))->getAll();
+        $configuracao = new Configuracao($this->db);
+        $grade_gerada_em = (string) ($configuracao->get('api_sigaa_grade_gerada_em') ?: '');
+        $grade_resumo = (string) ($configuracao->get('api_sigaa_grade_resumo') ?: '');
         
         // Include header
         $page_title = 'Usuários';
@@ -49,6 +52,8 @@ class UsuariosController extends Controller {
             'user_types' => $user_types,
             'cursos' => $cursos,
             'resultado_professores' => $resultado_professores,
+            'grade_gerada_em' => $grade_gerada_em,
+            'grade_resumo' => $grade_resumo,
             'user' => $this->user
         ]);
         

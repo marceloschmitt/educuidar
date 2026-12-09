@@ -127,7 +127,7 @@
     </div>
 </div>
 
-<!-- Modal para Inserir Professores do SIGAA -->
+<!-- Modal para Inserir Professores da grade -->
 <?php
 $tipo_professor_id = '';
 foreach ($user_types as $ut) {
@@ -136,6 +136,8 @@ foreach ($user_types as $ut) {
         break;
     }
 }
+$grade_gerada_em = $grade_gerada_em ?? '';
+$grade_resumo = $grade_resumo ?? '';
 ?>
 <div class="modal fade" id="inserirProfessoresModal" tabindex="-1" aria-labelledby="inserirProfessoresModalLabel" aria-hidden="true">
     <div class="modal-dialog">
@@ -147,11 +149,17 @@ foreach ($user_types as $ut) {
             <form method="POST" action="" id="inserirProfessoresForm">
                 <div class="modal-body">
                     <input type="hidden" name="action" value="inserir_professores">
-                    <p class="small text-muted">
-                        Busca no SIGAA os professores das disciplinas dos cursos integrados e cadastra,
-                        com autenticação LDAP, os que ainda não existem. Usuários já cadastrados
-                        (mesmo usuário, e-mail ou nome) não são alterados.
+                    <p class="small text-muted mb-2">
+                        Consulta o <strong>SIGAA</strong> (docentes das turmas do ano corrente) e cadastra,
+                        com autenticação LDAP, no tipo escolhido abaixo, os que ainda não existem.
+                        Usuários já cadastrados (CPF, usuário, e-mail ou nome) não são alterados.
                     </p>
+                    <?php if (!empty($grade_gerada_em) || !empty($grade_resumo)): ?>
+                    <p class="small text-muted mb-3">
+                        Referência da última grade (independente desta consulta):
+                        <?php echo htmlspecialchars(trim($grade_gerada_em . ($grade_resumo ? ' — ' . $grade_resumo : ''))); ?>
+                    </p>
+                    <?php endif; ?>
                     <div class="mb-3">
                         <label for="tipo_usuario_id" class="form-label">Tipo de usuário dos novos professores <span class="text-danger">*</span></label>
                         <select class="form-select" id="tipo_usuario_id" name="tipo_usuario_id" required>
@@ -163,7 +171,7 @@ foreach ($user_types as $ut) {
                             <?php endforeach; ?>
                         </select>
                     </div>
-                    <small class="text-muted">Use "Simular" para ver quem seria cadastrado antes de gravar.</small>
+                    <small class="text-muted">Use "Simular" para ver quem seria cadastrado antes de gravar. A consulta ao SIGAA pode levar alguns segundos.</small>
                     <div class="d-none mt-3" id="inserirProfessoresAguarde">
                         <span class="spinner-border spinner-border-sm me-2" role="status" aria-hidden="true"></span>
                         Consultando o SIGAA, isso pode levar alguns segundos...
