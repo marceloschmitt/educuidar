@@ -3,18 +3,21 @@
 
 Consulta o SIGAA por matrícula (mesmo formato da grade: com disciplinas e
 docentes), deduplica os docentes e cria em `users` (LDAP) os que ainda não
-existem, no tipo de usuário informado. Quem já existe não é alterado (só
-recebe o tipo, se ainda não tiver).
+existem, no tipo de usuário informado. Quem já existe pode ser atualizado
+quando houver diferença de nome, e-mail, CPF ou usuário (--atualizar).
 
 Uso:
     python3 inserir_professores.py
     python3 inserir_professores.py --dry-run
     python3 inserir_professores.py --tipo-usuario Professor
+    python3 inserir_professores.py --atualizar
+    python3 inserir_professores.py --atualizar --ids 12,34
 """
 
 from __future__ import annotations
 
 import argparse
+import json
 import re
 import sys
 import unicodedata
@@ -32,6 +35,7 @@ from api_auth import carregar_config_api, carregar_config_mysql
 TIPO_USUARIO_PADRAO = "Professor"
 DOMINIO_EMAIL_PADRAO = "poa.ifrs.edu.br"
 PARTICULAS = {"de", "da", "do", "das", "dos", "e"}
+RESULT_MARKER = "__EDUCUIDAR_JSON__"
 
 
 def formatar_nome(nome: str) -> str:
@@ -156,9 +160,8 @@ def coletar_docentes_sigaa(conn, periodo: str, dominio: str) -> list[dict[str, A
     return sorted(por_chave.values(), key=lambda p: chave_ordenacao(p["nome"]))
 
 
-def carregar_usuarios(conn) -> list[dict[str, Any]]:
+def users_tem_cpf(conn) -> bool:
     with conn.cursor() as cur:
-        cols = "id, username, email, full_name"
         cur.execute(
             """
             SELECT COUNT(*) AS n FROM information_schema.COLUMNS
@@ -166,7 +169,13 @@ def carregar_usuarios(conn) -> list[dict[str, Any]]:
             """
         )
         row = cur.fetchone()
-        if int(row["n"] if isinstance(row, dict) else row[0]) > 0:
+        return int(row["n"] if isinstance(row, dict) else row[0]) > 0
+
+
+def carregar_usuarios(conn) -> list[dict[str, Any]]:
+    with conn.cursor() as cur:
+        cols = "id, username, email, full_name"
+        if users_tem_cpf(conn):
             cols += ", cpf"
         cur.execute(f"SELECT {cols} FROM users")
         return list(cur.fetchall())
@@ -202,26 +211,177 @@ def garantir_tipo_usuario(cur, user_id: int, tipo_id: int) -> None:
     )
 
 
+def diff_campos(professor: dict[str, Any], usuario: dict[str, Any]) -> list[dict[str, str]]:
+    """Campos do SIGAA que diferem do usuário já cadastrado."""
+    diffs: list[dict[str, str]] = []
+
+    nome_sigaa = str(professor.get("nome") or "").strip()
+    nome_atual = str(usuario.get("full_name") or "").strip()
+    if chave_nome(nome_sigaa) != chave_nome(nome_atual) or (
+        nome_sigaa and nome_sigaa != nome_atual
+    ):
+        if nome_sigaa and chave_nome(nome_sigaa) != chave_nome(nome_atual):
+            diffs.append(
+                {"campo": "nome", "atual": nome_atual, "novo": nome_sigaa}
+            )
+        elif nome_sigaa and nome_sigaa != nome_atual:
+            # mesma chave, capitalização/acentos diferentes → oferece atualizar exibição
+            diffs.append(
+                {"campo": "nome", "atual": nome_atual, "novo": nome_sigaa}
+            )
+
+    email_sigaa = str(professor.get("email") or "").strip().lower()
+    email_atual = str(usuario.get("email") or "").strip().lower()
+    if email_sigaa and email_sigaa != email_atual:
+        diffs.append(
+            {"campo": "email", "atual": email_atual, "novo": email_sigaa}
+        )
+
+    user_sigaa = str(professor.get("username") or "").strip().lower()
+    user_atual = str(usuario.get("username") or "").strip().lower()
+    if user_sigaa and user_sigaa != user_atual:
+        diffs.append(
+            {
+                "campo": "username",
+                "atual": str(usuario.get("username") or ""),
+                "novo": str(professor.get("username") or ""),
+            }
+        )
+
+    cpf_sigaa = re.sub(r"\D", "", str(professor.get("cpf") or ""))
+    cpf_atual = re.sub(r"\D", "", str(usuario.get("cpf") or ""))
+    if cpf_sigaa and cpf_sigaa != cpf_atual:
+        diffs.append({"campo": "cpf", "atual": cpf_atual, "novo": cpf_sigaa})
+
+    return diffs
+
+
+def _ocupado_por_outro(
+    mapa: dict[str, dict[str, Any]], chave: str, user_id: int
+) -> bool:
+    if not chave:
+        return False
+    outro = mapa.get(chave)
+    return bool(outro and int(outro.get("id") or 0) != user_id)
+
+
+def atualizar_usuario_existente(
+    cur,
+    usuario: dict[str, Any],
+    professor: dict[str, Any],
+    diffs: list[dict[str, str]],
+    *,
+    tem_cpf: bool,
+    por_username: dict[str, dict[str, Any]],
+    por_email: dict[str, dict[str, Any]],
+    por_cpf: dict[str, dict[str, Any]],
+    por_nome: dict[str, dict[str, Any]],
+) -> list[str]:
+    """Aplica diffs seguros; devolve nomes dos campos gravados."""
+    user_id = int(usuario["id"])
+    sets: list[str] = []
+    params: list[Any] = []
+    aplicados: list[str] = []
+    campos = {d["campo"] for d in diffs}
+
+    if "nome" in campos:
+        novo_nome = str(professor.get("nome") or "").strip()
+        if novo_nome:
+            sets.append("full_name = %s")
+            params.append(novo_nome)
+            aplicados.append("nome")
+
+    if "email" in campos:
+        novo_email = str(professor.get("email") or "").strip().lower()
+        if novo_email and not _ocupado_por_outro(por_email, novo_email, user_id):
+            sets.append("email = %s")
+            params.append(novo_email)
+            aplicados.append("email")
+
+    if "username" in campos:
+        novo_user = str(professor.get("username") or "").strip().lower()
+        if novo_user and not _ocupado_por_outro(por_username, novo_user, user_id):
+            sets.append("username = %s")
+            params.append(novo_user)
+            aplicados.append("username")
+
+    if tem_cpf and "cpf" in campos:
+        novo_cpf = re.sub(r"\D", "", str(professor.get("cpf") or ""))
+        if novo_cpf and not _ocupado_por_outro(por_cpf, novo_cpf, user_id):
+            sets.append("cpf = %s")
+            params.append(novo_cpf)
+            aplicados.append("cpf")
+
+    if not sets:
+        return []
+
+    params.append(user_id)
+    cur.execute(
+        f"UPDATE users SET {', '.join(sets)} WHERE id = %s",
+        params,
+    )
+
+    # Atualiza caches locais
+    if "nome" in aplicados:
+        antigo = chave_nome(str(usuario.get("full_name") or ""))
+        if antigo in por_nome and int(por_nome[antigo].get("id") or 0) == user_id:
+            del por_nome[antigo]
+        usuario["full_name"] = professor["nome"]
+        por_nome[chave_nome(professor["nome"])] = usuario
+    if "email" in aplicados:
+        antigo_e = str(usuario.get("email") or "").strip().lower()
+        if antigo_e in por_email and int(por_email[antigo_e].get("id") or 0) == user_id:
+            del por_email[antigo_e]
+        usuario["email"] = professor["email"]
+        por_email[str(professor["email"]).lower()] = usuario
+    if "username" in aplicados:
+        antigo_u = str(usuario.get("username") or "").strip().lower()
+        if antigo_u in por_username and int(por_username[antigo_u].get("id") or 0) == user_id:
+            del por_username[antigo_u]
+        usuario["username"] = professor["username"]
+        por_username[str(professor["username"]).lower()] = usuario
+    if "cpf" in aplicados:
+        antigo_c = re.sub(r"\D", "", str(usuario.get("cpf") or ""))
+        if antigo_c in por_cpf and int(por_cpf[antigo_c].get("id") or 0) == user_id:
+            del por_cpf[antigo_c]
+        usuario["cpf"] = professor.get("cpf") or ""
+        cpf_novo = re.sub(r"\D", "", str(professor.get("cpf") or ""))
+        if cpf_novo:
+            por_cpf[cpf_novo] = usuario
+
+    return aplicados
+
+
 def inserir_professores(
     conn,
     professores: list[dict[str, Any]],
     tipo_id: int,
     dry_run: bool,
-) -> tuple[list[dict[str, Any]], list[tuple[dict[str, Any], str, dict[str, Any]]]]:
+    *,
+    atualizar: bool = False,
+    ids_atualizar: set[int] | None = None,
+) -> dict[str, Any]:
     from importar_grade import garantir_usuario_docente
 
+    tem_cpf = users_tem_cpf(conn)
     usuarios = carregar_usuarios(conn)
     por_cpf: dict[str, dict[str, Any]] = {}
-    por_username = {str(u["username"] or "").lower(): u for u in usuarios}
-    por_email = {str(u["email"] or "").lower(): u for u in usuarios}
-    por_nome = {chave_nome(str(u["full_name"] or "")): u for u in usuarios}
+    por_username = {str(u["username"] or "").lower(): u for u in usuarios if u.get("username")}
+    por_email = {str(u["email"] or "").lower(): u for u in usuarios if u.get("email")}
+    por_nome = {
+        chave_nome(str(u["full_name"] or "")): u
+        for u in usuarios
+        if str(u.get("full_name") or "").strip()
+    }
     for u in usuarios:
         cpf = re.sub(r"\D", "", str(u.get("cpf") or ""))
         if cpf:
             por_cpf[cpf] = u
 
     adicionados: list[dict[str, Any]] = []
-    existentes: list[tuple[dict[str, Any], str, dict[str, Any]]] = []
+    iguais: list[dict[str, Any]] = []
+    divergentes: list[dict[str, Any]] = []
+    atualizados: list[dict[str, Any]] = []
 
     with conn.cursor() as cur:
         cache: dict[str, dict[str, int]] = {
@@ -232,7 +392,9 @@ def inserir_professores(
                 for u in usuarios
                 if u.get("id") and str(u.get("full_name") or "").strip()
             },
-            "username": {u: int(row["id"]) for u, row in por_username.items() if row.get("id")},
+            "username": {
+                u: int(row["id"]) for u, row in por_username.items() if row.get("id")
+            },
         }
 
         for professor in professores:
@@ -243,13 +405,67 @@ def inserir_professores(
             )
             if encontrado:
                 motivo, usuario = encontrado
-                existentes.append((professor, motivo, usuario))
-                if not dry_run and usuario.get("id"):
+                diffs = diff_campos(professor, usuario)
+                item = {
+                    "user_id": int(usuario["id"]),
+                    "motivo": motivo,
+                    "sigaa": {
+                        "nome": professor.get("nome") or "",
+                        "username": professor.get("username") or "",
+                        "email": professor.get("email") or "",
+                        "cpf": professor.get("cpf") or "",
+                    },
+                    "atual": {
+                        "nome": usuario.get("full_name") or "",
+                        "username": usuario.get("username") or "",
+                        "email": usuario.get("email") or "",
+                        "cpf": re.sub(r"\D", "", str(usuario.get("cpf") or "")),
+                    },
+                    "campos": [d["campo"] for d in diffs],
+                    "diffs": diffs,
+                }
+                if not diffs:
+                    iguais.append(item)
+                    if not dry_run and usuario.get("id"):
+                        garantir_tipo_usuario(cur, int(usuario["id"]), tipo_id)
+                    continue
+
+                deve_atualizar = atualizar and (
+                    ids_atualizar is None or int(usuario["id"]) in ids_atualizar
+                )
+                if deve_atualizar and not dry_run:
+                    aplicados = atualizar_usuario_existente(
+                        cur,
+                        usuario,
+                        professor,
+                        diffs,
+                        tem_cpf=tem_cpf,
+                        por_username=por_username,
+                        por_email=por_email,
+                        por_cpf=por_cpf,
+                        por_nome=por_nome,
+                    )
                     garantir_tipo_usuario(cur, int(usuario["id"]), tipo_id)
+                    if aplicados:
+                        item["campos_atualizados"] = aplicados
+                        atualizados.append(item)
+                    else:
+                        divergentes.append(item)
+                else:
+                    if not dry_run and usuario.get("id"):
+                        garantir_tipo_usuario(cur, int(usuario["id"]), tipo_id)
+                    divergentes.append(item)
                 continue
 
             if dry_run:
-                adicionados.append(professor)
+                adicionados.append(
+                    {
+                        "nome": professor["nome"],
+                        "username": professor["username"],
+                        "email": professor["email"],
+                        "cpf": professor.get("cpf") or "",
+                    }
+                )
                 continue
 
             user_id = garantir_usuario_docente(
@@ -268,6 +484,7 @@ def inserir_professores(
                 "username": professor["username"],
                 "email": professor["email"],
                 "full_name": professor["nome"],
+                "cpf": professor.get("cpf") or "",
             }
             por_username[professor["username"].lower()] = novo
             por_email[professor["email"].lower()] = novo
@@ -275,13 +492,27 @@ def inserir_professores(
             cpf = re.sub(r"\D", "", str(professor.get("cpf") or ""))
             if cpf:
                 por_cpf[cpf] = novo
-            adicionados.append(professor)
+            adicionados.append(
+                {
+                    "nome": professor["nome"],
+                    "username": professor["username"],
+                    "email": professor["email"],
+                    "cpf": professor.get("cpf") or "",
+                }
+            )
 
     if dry_run:
         conn.rollback()
     else:
         conn.commit()
-    return adicionados, existentes
+
+    return {
+        "encontrados": len(professores),
+        "adicionados": adicionados,
+        "iguais": len(iguais),
+        "divergentes": divergentes,
+        "atualizados": atualizados,
+    }
 
 
 def imprimir_tabela(professores: list[dict[str, Any]]) -> None:
@@ -295,6 +526,28 @@ def imprimir_tabela(professores: list[dict[str, Any]]) -> None:
         print(
             "  ".join(str(professor.get(c) or "").ljust(larguras[c]) for c in colunas).rstrip()
         )
+
+
+def imprimir_divergentes(divergentes: list[dict[str, Any]], *, titulo: str) -> None:
+    if not divergentes:
+        return
+    print()
+    print(titulo)
+    for item in divergentes:
+        sigaa = item["sigaa"]
+        atual = item["atual"]
+        print(
+            f"  • {atual.get('nome') or '(sem nome)'}  [id {item['user_id']}, "
+            f"match por {item['motivo']}]"
+        )
+        for d in item.get("diffs") or []:
+            print(
+                f"      {d['campo']}: \"{d['atual'] or '(vazio)'}\" → \"{d['novo']}\""
+            )
+        if item.get("campos_atualizados"):
+            print(
+                f"      atualizado: {', '.join(item['campos_atualizados'])}"
+            )
 
 
 def main() -> int:
@@ -322,19 +575,52 @@ def main() -> int:
     parser.add_argument(
         "--dry-run",
         action="store_true",
-        help="Mostra quem seria adicionado, sem gravar no banco.",
+        help="Mostra quem seria adicionado/atualizado, sem gravar no banco.",
+    )
+    parser.add_argument(
+        "--atualizar",
+        action="store_true",
+        help="Atualiza nome/e-mail/CPF/usuário quando o cadastro diverge do SIGAA.",
+    )
+    parser.add_argument(
+        "--ids",
+        default="",
+        help="Com --atualizar, limita aos user_id informados (separados por vírgula).",
     )
     args = parser.parse_args()
+
+    ids_atualizar: set[int] | None = None
+    if args.ids.strip():
+        ids_atualizar = set()
+        for parte in args.ids.split(","):
+            parte = parte.strip()
+            if parte.isdigit():
+                ids_atualizar.add(int(parte))
+        if not ids_atualizar:
+            print("Erro: --ids sem identificadores válidos.", file=sys.stderr)
+            return 1
 
     conn = None
     professores: list[dict[str, Any]] = []
     tipo: dict[str, Any] | None = None
+    resultado: dict[str, Any] = {
+        "encontrados": 0,
+        "adicionados": [],
+        "iguais": 0,
+        "divergentes": [],
+        "atualizados": [],
+    }
     try:
         conn = pymysql.connect(**carregar_config_mysql())
         tipo = buscar_tipo_usuario(conn, args.tipo_usuario.strip())
         professores = coletar_docentes_sigaa(conn, args.periodo.strip(), args.dominio)
-        adicionados, existentes = inserir_professores(
-            conn, professores, int(tipo["id"]), args.dry_run
+        resultado = inserir_professores(
+            conn,
+            professores,
+            int(tipo["id"]),
+            args.dry_run,
+            atualizar=args.atualizar,
+            ids_atualizar=ids_atualizar,
         )
     except HTTPError as error:
         detalhe = error.read().decode("utf-8", errors="replace")
@@ -359,9 +645,13 @@ def main() -> int:
             conn.close()
 
     assert tipo is not None
+    adicionados = resultado["adicionados"]
+    divergentes = resultado["divergentes"]
+    atualizados = resultado["atualizados"]
     acao = "seriam adicionados" if args.dry_run else "adicionados"
+
     print()
-    print(f"Docentes encontrados no SIGAA: {len(professores)}")
+    print(f"Docentes encontrados no SIGAA: {resultado['encontrados']}")
     print(f"Tipo de usuário: {tipo['nome']} | Autenticação: LDAP")
     print()
     if not professores:
@@ -372,31 +662,46 @@ def main() -> int:
     else:
         print("Nenhum usuário novo: todos os docentes do SIGAA já estão cadastrados.")
 
-    diferentes = [
-        (p, motivo, u)
-        for p, motivo, u in existentes
-        if chave_nome(str(u.get("full_name") or p["nome"])) != chave_nome(p["nome"])
-    ]
     print()
-    print(f"Já cadastrados (não alterados): {len(existentes)}")
-    if diferentes:
-        print()
-        print("Atenção: username, e-mail ou CPF já usados por um usuário com outro nome:")
-        for professor, motivo, usuario in diferentes:
-            valor = (
-                professor.get("cpf")
-                if motivo == "cpf"
-                else professor["username"]
-                if motivo == "username"
-                else professor["email"]
-            )
-            print(
-                f"  {professor['nome']} ({motivo} {valor})"
-                f" -> usuário existente: {usuario.get('full_name')}"
-            )
+    print(
+        f"Já cadastrados iguais: {resultado['iguais']} | "
+        f"com diferença: {len(divergentes)} | "
+        f"atualizados: {len(atualizados)}"
+    )
+
+    if args.dry_run and args.atualizar:
+        imprimir_divergentes(
+            divergentes,
+            titulo="Seriam atualizados (diferença SIGAA × cadastro):",
+        )
+    else:
+        imprimir_divergentes(
+            divergentes,
+            titulo="Com diferença de dados (não atualizados):",
+        )
+        imprimir_divergentes(
+            atualizados,
+            titulo="Atualizados com dados do SIGAA:",
+        )
+
     if args.dry_run:
         print()
         print("Dry-run: nada foi gravado no banco.")
+
+    payload = {
+        "simulacao": bool(args.dry_run),
+        "atualizar": bool(args.atualizar),
+        "tipo_usuario_id": int(tipo["id"]),
+        "tipo_usuario_nome": tipo["nome"],
+        "encontrados": resultado["encontrados"],
+        "adicionados": adicionados,
+        "iguais": resultado["iguais"],
+        "divergentes": divergentes,
+        "atualizados": atualizados,
+    }
+    print()
+    print(RESULT_MARKER)
+    print(json.dumps(payload, ensure_ascii=False))
     return 0
 
 

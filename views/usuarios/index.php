@@ -12,8 +12,26 @@
 </div>
 <?php endif; ?>
 
+<?php
+$tipo_professor_id = '';
+foreach ($user_types as $ut) {
+    if (mb_strtolower(trim($ut['nome'])) === 'professor') {
+        $tipo_professor_id = (string) $ut['id'];
+        break;
+    }
+}
+?>
+
 <?php if (!empty($resultado_professores)): ?>
-<?php $falhou_professores = (int) $resultado_professores['codigo'] !== 0; ?>
+<?php
+$falhou_professores = (int) $resultado_professores['codigo'] !== 0;
+$relatorio_prof = $resultado_professores['relatorio'] ?? null;
+$divergentes_prof = is_array($relatorio_prof) ? ($relatorio_prof['divergentes'] ?? []) : [];
+$tipo_relatorio_id = is_array($relatorio_prof) ? (int) ($relatorio_prof['tipo_usuario_id'] ?? 0) : 0;
+if ($tipo_relatorio_id < 1 && $tipo_professor_id !== '') {
+    $tipo_relatorio_id = (int) $tipo_professor_id;
+}
+?>
 <div class="card mb-3 border-<?php echo $falhou_professores ? 'danger' : ($resultado_professores['simulacao'] ? 'info' : 'success'); ?>">
     <div class="card-header d-flex justify-content-between align-items-center">
         <h6 class="mb-0">
@@ -36,6 +54,86 @@
         <div class="alert alert-<?php echo $falhou_professores ? 'danger' : 'warning'; ?> mb-0 mt-2">
             <pre class="mb-0 small" style="white-space: pre-wrap;"><?php echo htmlspecialchars($resultado_professores['erros']); ?></pre>
         </div>
+        <?php endif; ?>
+
+        <?php if (!$falhou_professores && !empty($divergentes_prof)): ?>
+        <hr>
+        <form method="POST" action="" id="atualizarDivergentesForm"
+              onsubmit="return confirm('Atualizar os dados selecionados com as informações do SIGAA?');">
+            <input type="hidden" name="action" value="atualizar_professores_sigaa">
+            <input type="hidden" name="tipo_usuario_id" value="<?php echo (int) $tipo_relatorio_id; ?>">
+            <div class="d-flex justify-content-between align-items-center mb-2 flex-wrap gap-2">
+                <div>
+                    <strong>Diferenças SIGAA × cadastro</strong>
+                    <div class="small text-muted">Marque quem deseja atualizar (nome, e-mail, CPF e/ou usuário).</div>
+                </div>
+                <div class="d-flex gap-2">
+                    <button type="button" class="btn btn-outline-secondary btn-sm" id="btnMarcarTodosDivergentes">Marcar todos</button>
+                    <button type="submit" class="btn btn-warning btn-sm">
+                        <i class="bi bi-arrow-repeat"></i> Atualizar selecionados
+                    </button>
+                </div>
+            </div>
+            <div class="table-responsive" style="max-height: 360px; overflow: auto;">
+                <table class="table table-sm table-hover align-middle mb-0">
+                    <thead>
+                        <tr>
+                            <th style="width: 2rem;"></th>
+                            <th>Cadastro atual</th>
+                            <th>SIGAA</th>
+                            <th>Campos</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        <?php foreach ($divergentes_prof as $div): ?>
+                        <?php
+                        $uid = (int) ($div['user_id'] ?? 0);
+                        $atual = $div['atual'] ?? [];
+                        $sigaa = $div['sigaa'] ?? [];
+                        $campos = $div['campos'] ?? [];
+                        ?>
+                        <tr>
+                            <td>
+                                <input type="checkbox" class="form-check-input chk-divergente"
+                                       name="user_ids[]" value="<?php echo $uid; ?>" checked>
+                            </td>
+                            <td class="small">
+                                <div><strong><?php echo htmlspecialchars((string) ($atual['nome'] ?? '')); ?></strong></div>
+                                <div class="text-muted"><?php echo htmlspecialchars((string) ($atual['username'] ?? '')); ?> · <?php echo htmlspecialchars((string) ($atual['email'] ?? '')); ?></div>
+                                <?php if (!empty($atual['cpf'])): ?>
+                                <div class="text-muted">CPF <?php echo htmlspecialchars((string) $atual['cpf']); ?></div>
+                                <?php endif; ?>
+                            </td>
+                            <td class="small">
+                                <div><strong><?php echo htmlspecialchars((string) ($sigaa['nome'] ?? '')); ?></strong></div>
+                                <div class="text-muted"><?php echo htmlspecialchars((string) ($sigaa['username'] ?? '')); ?> · <?php echo htmlspecialchars((string) ($sigaa['email'] ?? '')); ?></div>
+                                <?php if (!empty($sigaa['cpf'])): ?>
+                                <div class="text-muted">CPF <?php echo htmlspecialchars((string) $sigaa['cpf']); ?></div>
+                                <?php endif; ?>
+                            </td>
+                            <td class="small">
+                                <?php foreach ($campos as $campo): ?>
+                                    <span class="badge bg-secondary me-1"><?php echo htmlspecialchars((string) $campo); ?></span>
+                                <?php endforeach; ?>
+                            </td>
+                        </tr>
+                        <?php endforeach; ?>
+                    </tbody>
+                </table>
+            </div>
+        </form>
+        <script>
+        (function () {
+            var btn = document.getElementById('btnMarcarTodosDivergentes');
+            if (!btn) return;
+            var todos = true;
+            btn.addEventListener('click', function () {
+                document.querySelectorAll('.chk-divergente').forEach(function (el) { el.checked = todos; });
+                btn.textContent = todos ? 'Desmarcar todos' : 'Marcar todos';
+                todos = !todos;
+            });
+        })();
+        </script>
         <?php endif; ?>
     </div>
 </div>
@@ -127,15 +225,8 @@
     </div>
 </div>
 
-<!-- Modal para Inserir Professores da grade -->
+<!-- Modal para Inserir Professores do SIGAA -->
 <?php
-$tipo_professor_id = '';
-foreach ($user_types as $ut) {
-    if (mb_strtolower(trim($ut['nome'])) === 'professor') {
-        $tipo_professor_id = (string) $ut['id'];
-        break;
-    }
-}
 $grade_gerada_em = $grade_gerada_em ?? '';
 $grade_resumo = $grade_resumo ?? '';
 ?>
@@ -152,7 +243,7 @@ $grade_resumo = $grade_resumo ?? '';
                     <p class="small text-muted mb-2">
                         Consulta o <strong>SIGAA</strong> (docentes das turmas do ano corrente) e cadastra,
                         com autenticação LDAP, no tipo escolhido abaixo, os que ainda não existem.
-                        Usuários já cadastrados (CPF, usuário, e-mail ou nome) não são alterados.
+                        Se já existir com dados diferentes, você pode atualizar (na simulação ou abaixo).
                     </p>
                     <?php if (!empty($grade_gerada_em) || !empty($grade_resumo)): ?>
                     <p class="small text-muted mb-3">
@@ -171,7 +262,13 @@ $grade_resumo = $grade_resumo ?? '';
                             <?php endforeach; ?>
                         </select>
                     </div>
-                    <small class="text-muted">Use "Simular" para ver quem seria cadastrado antes de gravar. A consulta ao SIGAA pode levar alguns segundos.</small>
+                    <div class="form-check mb-2">
+                        <input class="form-check-input" type="checkbox" value="1" id="atualizar_divergentes" name="atualizar_divergentes">
+                        <label class="form-check-label" for="atualizar_divergentes">
+                            Ao inserir, atualizar quem já existe com dados diferentes do SIGAA
+                        </label>
+                    </div>
+                    <small class="text-muted">Use "Simular" para ver cadastros novos e diferenças antes de gravar. A consulta ao SIGAA pode levar alguns segundos.</small>
                     <div class="d-none mt-3" id="inserirProfessoresAguarde">
                         <span class="spinner-border spinner-border-sm me-2" role="status" aria-hidden="true"></span>
                         Consultando o SIGAA, isso pode levar alguns segundos...
@@ -182,7 +279,7 @@ $grade_resumo = $grade_resumo ?? '';
                     <button type="submit" class="btn btn-outline-primary" name="simular" value="1">
                         <i class="bi bi-eye"></i> Simular
                     </button>
-                    <button type="submit" class="btn btn-primary">
+                    <button type="submit" class="btn btn-primary" id="btnInserirProfessores">
                         <i class="bi bi-person-plus"></i> Inserir professores
                     </button>
                 </div>
@@ -196,6 +293,13 @@ document.getElementById('inserirProfessoresForm').addEventListener('submit', fun
         return;
     }
     var botao = e.submitter;
+    var atualizar = document.getElementById('atualizar_divergentes');
+    if (botao && botao.id === 'btnInserirProfessores' && atualizar && atualizar.checked) {
+        if (!confirm('Inserir novos e atualizar os já cadastrados que tiverem dados diferentes do SIGAA?')) {
+            e.preventDefault();
+            return;
+        }
+    }
     if (botao && botao.name) {
         var campo = document.createElement('input');
         campo.type = 'hidden';

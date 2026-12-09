@@ -75,6 +75,8 @@ class UsuariosController extends Controller {
             $this->delete();
         } elseif ($action == 'inserir_professores') {
             $this->inserirProfessores();
+        } elseif ($action == 'atualizar_professores_sigaa') {
+            $this->atualizarProfessoresSigaa();
         }
     }
 
@@ -84,6 +86,7 @@ class UsuariosController extends Controller {
     private function inserirProfessores() {
         $tipo_id = (int) ($_POST['tipo_usuario_id'] ?? 0);
         $simular = !empty($_POST['simular']);
+        $atualizar = !empty($_POST['atualizar_divergentes']);
 
         $tipos_validos = array_map('intval', array_column($this->user->getUserTypes(), 'id'));
         if (!in_array($tipo_id, $tipos_validos, true)) {
@@ -92,6 +95,50 @@ class UsuariosController extends Controller {
             return;
         }
 
+        $extra = [];
+        if ($simular) {
+            $extra[] = '--dry-run';
+        }
+        if ($atualizar && !$simular) {
+            $extra[] = '--atualizar';
+        }
+
+        $this->rodarInserirProfessores($tipo_id, $extra, $simular);
+    }
+
+    /**
+     * Atualiza só os usuários marcados na lista de diferenças (pós-simulação).
+     */
+    private function atualizarProfessoresSigaa() {
+        $tipo_id = (int) ($_POST['tipo_usuario_id'] ?? 0);
+        $ids = $_POST['user_ids'] ?? [];
+        if (!is_array($ids)) {
+            $ids = [];
+        }
+        $ids = array_values(array_unique(array_filter(array_map('intval', $ids), static function ($id) {
+            return $id > 0;
+        })));
+
+        $tipos_validos = array_map('intval', array_column($this->user->getUserTypes(), 'id'));
+        if (!in_array($tipo_id, $tipos_validos, true)) {
+            $this->setError('Escolha o tipo de usuário dos professores.');
+            $this->redirect('usuarios.php');
+            return;
+        }
+        if (empty($ids)) {
+            $this->setError('Selecione ao menos um usuário com diferença para atualizar.');
+            $this->redirect('usuarios.php');
+            return;
+        }
+
+        $this->rodarInserirProfessores($tipo_id, [
+            '--atualizar',
+            '--ids',
+            implode(',', $ids),
+        ], false);
+    }
+
+    private function rodarInserirProfessores($tipo_id, array $extra_args, $simulacao) {
         if (!function_exists('proc_open')) {
             $this->setError('O PHP deste servidor não permite executar scripts (proc_open desabilitado).');
             $this->redirect('usuarios.php');
@@ -99,10 +146,10 @@ class UsuariosController extends Controller {
         }
 
         $dir_python = realpath(__DIR__ . '/../python');
-        $comando = [$this->localizarPython(), $dir_python . '/inserir_professores.py', '--tipo-usuario', (string) $tipo_id];
-        if ($simular) {
-            $comando[] = '--dry-run';
-        }
+        $comando = array_merge(
+            [$this->localizarPython(), $dir_python . '/inserir_professores.py', '--tipo-usuario', (string) $tipo_id],
+            $extra_args
+        );
 
         set_time_limit(300);
         $ambiente = array_merge(getenv(), ['PYTHONIOENCODING' => 'utf-8']);
@@ -113,17 +160,31 @@ class UsuariosController extends Controller {
             return;
         }
 
-        $saida = stream_get_contents($pipes[1]);
+        $saida_bruta = (string) stream_get_contents($pipes[1]);
         $erros = stream_get_contents($pipes[2]);
         fclose($pipes[1]);
         fclose($pipes[2]);
         $codigo = proc_close($processo);
 
+        $relatorio = null;
+        $saida = $saida_bruta;
+        $marker = '__EDUCUIDAR_JSON__';
+        $pos = strrpos($saida_bruta, $marker);
+        if ($pos !== false) {
+            $json = trim(substr($saida_bruta, $pos + strlen($marker)));
+            $saida = trim(substr($saida_bruta, 0, $pos));
+            $dec = json_decode($json, true);
+            if (is_array($dec)) {
+                $relatorio = $dec;
+            }
+        }
+
         $_SESSION['inserir_professores_resultado'] = [
-            'simulacao' => $simular,
+            'simulacao' => (bool) $simulacao,
             'codigo' => $codigo,
-            'saida' => trim((string) $saida),
+            'saida' => trim($saida),
             'erros' => trim((string) $erros),
+            'relatorio' => $relatorio,
         ];
         $this->redirect('usuarios.php');
     }
