@@ -194,12 +194,13 @@ class Turma {
     }
 
     public function getAlunos($turma_id) {
-        $query = "SELECT a.id, a.nome, a.email, a.telefone_celular 
+        $query = "SELECT a.id, a.nome, a.nome_social, a.email, a.telefone_celular,
+                         a.cpf, a.numero_matricula, a.data_nascimento
                   FROM alunos a
                   INNER JOIN aluno_turmas at ON a.id = at.aluno_id
                   WHERE at.turma_id = :turma_id
                     AND COALESCE(a.desistente, 0) = 0
-                  ORDER BY a.nome";
+                  ORDER BY COALESCE(NULLIF(a.nome_social, ''), a.nome)";
 
         $stmt = $this->conn->prepare($query);
         $stmt->bindParam(':turma_id', $turma_id);

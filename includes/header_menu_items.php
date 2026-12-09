@@ -129,6 +129,11 @@ $can_view_alunos = $is_admin || $is_nivel0 || $is_nivel1 || $is_nivel2
         </a>
     </li>
     <li class="nav-item">
+        <a class="nav-link <?php echo $current_page === 'turmas_sigaa.php' ? 'active' : ''; ?>" href="turmas_sigaa.php">
+            <i class="bi bi-diagram-3"></i> Turmas SIGAA
+        </a>
+    </li>
+    <li class="nav-item">
         <a class="nav-link <?php echo $current_page === 'tipos_eventos.php' ? 'active' : ''; ?>" href="tipos_eventos.php">
             <i class="bi bi-tags"></i> Tipos de Eventos
         </a>

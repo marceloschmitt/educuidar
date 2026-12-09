@@ -275,6 +275,119 @@ class Aluno {
         return $stmt->fetch();
     }
 
+    public function findByCpf($cpf) {
+        $cpf = normalizeCpf($cpf);
+        if (strlen($cpf) !== 11) {
+            return null;
+        }
+        $stmt = $this->conn->prepare(
+            "SELECT a.* FROM {$this->table} a
+             WHERE REPLACE(REPLACE(REPLACE(REPLACE(COALESCE(a.cpf, ''), '.', ''), '-', ''), ' ', ''), '/', '') = :cpf
+             LIMIT 1"
+        );
+        $stmt->bindValue(':cpf', $cpf);
+        $stmt->execute();
+        $row = $stmt->fetch();
+        return $row ?: null;
+    }
+
+    /**
+     * Cria aluno mínimo a partir do snapshot SIGAA (nome, CPF, e-mail, matrícula, nascimento).
+     */
+    public function createBasicoSigaa(array $dados) {
+        $nome = trim((string) ($dados['nome'] ?? ''));
+        $cpf = normalizeCpf($dados['cpf'] ?? '');
+        if ($nome === '' || strlen($cpf) !== 11) {
+            return false;
+        }
+        $nome_social = trim((string) ($dados['nome_social'] ?? ''));
+        $email = trim((string) ($dados['email'] ?? ''));
+        $matricula = trim((string) ($dados['matricula'] ?? $dados['numero_matricula'] ?? ''));
+        $nasc = trim((string) ($dados['data_nascimento'] ?? ''));
+        if ($nasc !== '' && !preg_match('/^\d{4}-\d{2}-\d{2}$/', $nasc)) {
+            $nasc = '';
+        }
+
+        $stmt = $this->conn->prepare(
+            "INSERT INTO {$this->table}
+                (nome, nome_social, email, data_nascimento, numero_matricula, cpf, desistente)
+             VALUES
+                (:nome, :nome_social, :email, :nasc, :matricula, :cpf, 0)"
+        );
+        $stmt->bindValue(':nome', $nome);
+        $stmt->bindValue(':nome_social', $nome_social !== '' ? $nome_social : null);
+        $stmt->bindValue(':email', $email !== '' ? $email : null);
+        $stmt->bindValue(':nasc', $nasc !== '' ? $nasc : null);
+        $stmt->bindValue(':matricula', $matricula !== '' ? $matricula : null);
+        $stmt->bindValue(':cpf', $cpf);
+        if (!$stmt->execute()) {
+            return false;
+        }
+        $this->id = (int) $this->conn->lastInsertId();
+        return true;
+    }
+
+    /**
+     * Atualiza campos básicos quando diferem do SIGAA (não apaga dados locais extras).
+     * @return list<string> campos alterados
+     */
+    public function atualizarBasicoSigaa($aluno_id, array $dados) {
+        $atual = $this->getById($aluno_id);
+        if (!$atual) {
+            return [];
+        }
+        $sets = [];
+        $params = [':id' => (int) $aluno_id];
+        $alterados = [];
+
+        $nome = trim((string) ($dados['nome'] ?? ''));
+        if ($nome !== '' && mb_strtolower(trim((string) $atual['nome'])) !== mb_strtolower($nome)) {
+            $sets[] = 'nome = :nome';
+            $params[':nome'] = $nome;
+            $alterados[] = 'nome';
+        }
+        $nome_social = trim((string) ($dados['nome_social'] ?? ''));
+        if ($nome_social !== '' && trim((string) ($atual['nome_social'] ?? '')) !== $nome_social) {
+            $sets[] = 'nome_social = :nome_social';
+            $params[':nome_social'] = $nome_social;
+            $alterados[] = 'nome_social';
+        }
+        $email = trim((string) ($dados['email'] ?? ''));
+        if ($email !== '' && mb_strtolower(trim((string) ($atual['email'] ?? ''))) !== mb_strtolower($email)) {
+            $sets[] = 'email = :email';
+            $params[':email'] = $email;
+            $alterados[] = 'email';
+        }
+        $matricula = trim((string) ($dados['matricula'] ?? $dados['numero_matricula'] ?? ''));
+        if ($matricula !== '' && trim((string) ($atual['numero_matricula'] ?? '')) !== $matricula) {
+            $sets[] = 'numero_matricula = :matricula';
+            $params[':matricula'] = $matricula;
+            $alterados[] = 'matricula';
+        }
+        $nasc = trim((string) ($dados['data_nascimento'] ?? ''));
+        if ($nasc !== '' && preg_match('/^\d{4}-\d{2}-\d{2}$/', $nasc)
+            && substr((string) ($atual['data_nascimento'] ?? ''), 0, 10) !== $nasc) {
+            $sets[] = 'data_nascimento = :nasc';
+            $params[':nasc'] = $nasc;
+            $alterados[] = 'data_nascimento';
+        }
+        $cpf = normalizeCpf($dados['cpf'] ?? '');
+        if (strlen($cpf) === 11 && normalizeCpf($atual['cpf'] ?? '') !== $cpf) {
+            $sets[] = 'cpf = :cpf';
+            $params[':cpf'] = $cpf;
+            $alterados[] = 'cpf';
+        }
+
+        if (empty($sets)) {
+            return [];
+        }
+        $stmt = $this->conn->prepare(
+            "UPDATE {$this->table} SET " . implode(', ', $sets) . " WHERE id = :id"
+        );
+        $stmt->execute($params);
+        return $alterados;
+    }
+
     public function update() {
         $query = "UPDATE " . $this->table . " 
                   SET nome = :nome, 

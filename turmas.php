@@ -168,8 +168,12 @@ usort($turmas, function($a, $b) use ($ano_corrente) {
     
     <div class="col-md-8">
         <div class="card">
-            <div class="card-header d-flex justify-content-between align-items-center">
+            <div class="card-header d-flex justify-content-between align-items-center flex-wrap gap-2">
                 <h5 class="mb-0"><i class="bi bi-collection"></i> Lista de Turmas</h5>
+                <div class="d-flex gap-2 align-items-center flex-wrap">
+                <a href="turmas_sigaa.php" class="btn btn-outline-primary btn-sm">
+                    <i class="bi bi-diagram-3"></i> SIGAA
+                </a>
                 <form method="GET" action="" class="d-flex gap-2">
                     <select class="form-select form-select-sm" id="filtro_curso" name="filtro_curso" style="width: auto;">
                         <option value="">Todos os cursos</option>
@@ -191,6 +195,7 @@ usort($turmas, function($a, $b) use ($ano_corrente) {
                     </a>
                     <?php endif; ?>
                 </form>
+                </div>
             </div>
             <div class="card-body">
                 <?php if (empty($turmas)): ?>
