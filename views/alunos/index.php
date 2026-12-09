@@ -31,13 +31,9 @@ window.ALUNOS_FILTROS = {
                     <a href="importar_alunos.php" class="btn btn-success btn-sm me-2">
                         <i class="bi bi-upload"></i> Importar CSV
                     </a>
-                    <form method="POST" action="alunos.php" class="d-inline me-2"
-                          onsubmit="return confirm('Importar do JSON do SIGAA os alunos integrados ativos que ainda não existem no EduCuidar?');">
-                        <input type="hidden" name="action" value="importar_sigaa">
-                        <button type="submit" class="btn btn-outline-primary btn-sm">
-                            <i class="bi bi-cloud-download"></i> Importar do SIGAA
-                        </button>
-                    </form>
+                    <button type="button" class="btn btn-outline-primary btn-sm me-2" data-bs-toggle="modal" data-bs-target="#importarSigaaModal">
+                        <i class="bi bi-cloud-download"></i> Importar do SIGAA
+                    </button>
                     <?php endif; ?>
                     <button type="button" class="btn btn-primary btn-sm" data-bs-toggle="modal" data-bs-target="#modalAluno" id="btnNovoAluno">
                         <i class="bi bi-plus-circle"></i> Novo Aluno
@@ -542,6 +538,86 @@ window.ALUNOS_FILTROS = {
         </div>
     </div>
 </div>
+
+<?php if (!empty($user) && $user->isAdmin() && empty($is_desistentes_page)): ?>
+<!-- Modal Importar do SIGAA (JSON) -->
+<div class="modal fade" id="importarSigaaModal" tabindex="-1" aria-labelledby="importarSigaaModalLabel" aria-hidden="true">
+    <div class="modal-dialog">
+        <div class="modal-content">
+            <form method="POST" action="alunos.php"
+                  onsubmit="return confirm('Criar no EduCuidar os alunos novos desta turma SIGAA?');">
+                <div class="modal-header">
+                    <h5 class="modal-title" id="importarSigaaModalLabel">
+                        <i class="bi bi-cloud-download"></i> Importar do SIGAA
+                    </h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                </div>
+                <div class="modal-body">
+                    <input type="hidden" name="action" value="importar_sigaa">
+                    <p class="small text-muted">
+                        Lê <code>resposta_alunos.json</code> e cria só quem ainda não existe (por CPF).
+                        <?php if (!empty($sigaa_json_atualizado)): ?>
+                            JSON de <?php echo htmlspecialchars($sigaa_json_atualizado); ?>.
+                        <?php endif; ?>
+                    </p>
+                    <div class="mb-3">
+                        <label for="sigaa_turma_select" class="form-label">Turma SIGAA <span class="text-danger">*</span></label>
+                        <select class="form-select" id="sigaa_turma_select" name="sigaa_turma" required>
+                            <option value="">Selecione...</option>
+                            <?php foreach (($turmas_sigaa_import ?? []) as $ts): ?>
+                                <?php
+                                $val = rawurlencode($ts['cod_curso']) . '|' . (int) $ts['serie'];
+                                $label = ($ts['nome_curso'] ?? $ts['cod_curso']) . ' — ' . (int) $ts['serie'] . 'º'
+                                    . ' (' . (int) ($ts['alunos'] ?? 0) . ' no JSON)';
+                                if (!empty($ts['vinculo'])) {
+                                    $v = $ts['vinculo'];
+                                    $label .= ' → ' . ($v['turma_curso_nome'] ?? '') . ' '
+                                        . (int) ($v['ano_curso'] ?? 0) . 'º/' . (int) ($v['ano_civil'] ?? 0);
+                                }
+                                ?>
+                                <option value="<?php echo htmlspecialchars($val); ?>"
+                                        data-cod="<?php echo htmlspecialchars($ts['cod_curso']); ?>"
+                                        data-serie="<?php echo (int) $ts['serie']; ?>"
+                                        data-turma-id="<?php echo !empty($ts['vinculo']['turma_id']) ? (int) $ts['vinculo']['turma_id'] : 0; ?>">
+                                    <?php echo htmlspecialchars($label); ?>
+                                </option>
+                            <?php endforeach; ?>
+                        </select>
+                        <?php if (empty($turmas_sigaa_import)): ?>
+                        <div class="form-text text-warning">Nenhuma turma integrada encontrada no JSON.</div>
+                        <?php else: ?>
+                        <div class="form-text">Se houver vínculo em Turmas SIGAA, os novos alunos entram nessa turma EduCuidar.</div>
+                        <?php endif; ?>
+                    </div>
+                    <input type="hidden" name="cod_curso" id="import_sigaa_cod_curso" value="">
+                    <input type="hidden" name="serie" id="import_sigaa_serie" value="">
+                    <input type="hidden" name="turma_id" id="import_sigaa_turma_id" value="">
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancelar</button>
+                    <button type="submit" class="btn btn-primary" <?php echo empty($turmas_sigaa_import) ? 'disabled' : ''; ?>>
+                        <i class="bi bi-person-plus"></i> Importar alunos novos
+                    </button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+<script>
+(function () {
+    var sel = document.getElementById('sigaa_turma_select');
+    if (!sel) return;
+    function sync() {
+        var opt = sel.options[sel.selectedIndex];
+        document.getElementById('import_sigaa_cod_curso').value = opt && opt.dataset.cod ? opt.dataset.cod : '';
+        document.getElementById('import_sigaa_serie').value = opt && opt.dataset.serie ? opt.dataset.serie : '';
+        document.getElementById('import_sigaa_turma_id').value = opt && opt.dataset.turmaId ? opt.dataset.turmaId : '';
+    }
+    sel.addEventListener('change', sync);
+    sync();
+})();
+</script>
+<?php endif; ?>
 
 <!-- Modal para Ver Ficha do Aluno -->
 <?php require_once __DIR__ . '/ficha_modal.php'; ?>

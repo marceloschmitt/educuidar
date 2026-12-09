@@ -196,6 +196,20 @@ class AlunosController extends Controller {
         $return_to = $_GET['return_to'] ?? '';
         $desistentes_param = $is_desistentes_page ? '&desistentes=1' : '';
 
+        $turmas_sigaa_import = [];
+        $sigaa_json_atualizado = null;
+        if ($this->user->isAdmin() && !$is_desistentes_page) {
+            $jsonSigaa = new SigaaAlunosJson();
+            $sigaa_json_atualizado = $jsonSigaa->atualizadoEm();
+            $vinculoMap = (new TurmaSigaaVinculo($this->db))->mapaPorChaveSigaa();
+            foreach ($jsonSigaa->listarTurmas(true) as $ts) {
+                $chave = $ts['chave'] ?? TurmaSigaaVinculo::chaveSigaa($ts['cod_curso'], $ts['serie'], '');
+                $v = $vinculoMap[$chave] ?? null;
+                $ts['vinculo'] = $v;
+                $turmas_sigaa_import[] = $ts;
+            }
+        }
+
         // Prepare view data
         $data = [
             'page_title' => $is_desistentes_page ? 'Alunos desistentes' : 'Alunos',
@@ -215,6 +229,8 @@ class AlunosController extends Controller {
             'aluno_edit' => $aluno_edit,
             'user' => $this->user,
             'alunos_limite_faltas' => $is_desistentes_page ? [] : (new FrequenciaDisciplina($this->db))->alunosNoLimite($ano_corrente),
+            'turmas_sigaa_import' => $turmas_sigaa_import,
+            'sigaa_json_atualizado' => $sigaa_json_atualizado,
         ];
         
         // Include header
@@ -257,11 +273,19 @@ class AlunosController extends Controller {
     }
 
     /**
-     * Cria no EduCuidar os alunos do JSON SIGAA (integrados ativos) que ainda não existem.
+     * Cria no EduCuidar os alunos do JSON SIGAA de uma turma (curso+série) que ainda não existem.
      */
     private function importarSigaa() {
         if (!$this->user->isAdmin()) {
             $this->setError('Apenas administradores podem importar alunos do SIGAA.');
+            $this->redirect('alunos.php');
+            return;
+        }
+
+        $cod = trim((string) ($_POST['cod_curso'] ?? ''));
+        $serie = (int) ($_POST['serie'] ?? 0);
+        if ($cod === '' || $serie < 1) {
+            $this->setError('Selecione a turma SIGAA (curso e série) para importar.');
             $this->redirect('alunos.php');
             return;
         }
@@ -274,7 +298,21 @@ class AlunosController extends Controller {
         }
 
         $vinculo = new TurmaSigaaVinculo($this->db);
-        $candidatos = $json->listarAlunosIntegradosAtivos();
+        $v = $vinculo->porSigaa($cod, $serie, '');
+        $turma_destino = $v && !empty($v['turma_id']) ? (int) $v['turma_id'] : 0;
+        // Permite forçar turma EduCuidar no formulário
+        $turma_post = (int) ($_POST['turma_id'] ?? 0);
+        if ($turma_post > 0) {
+            $turma_destino = $turma_post;
+        }
+
+        $candidatos = $json->alunosDaTurma($cod, $serie);
+        if (empty($candidatos)) {
+            $this->setError('Nenhum aluno encontrado no JSON para essa turma SIGAA.');
+            $this->redirect('alunos.php');
+            return;
+        }
+
         $criados = 0;
         $vinculados = 0;
         $ja_existiam = 0;
@@ -292,25 +330,24 @@ class AlunosController extends Controller {
             }
             $criados++;
             $aluno_id = (int) $this->aluno->id;
-            $cod = (string) ($dados['cod_curso'] ?? '');
-            $serie = (int) ($dados['serie'] ?? 0);
-            if ($cod !== '' && $serie > 0) {
-                $v = $vinculo->porSigaa($cod, $serie, '');
-                if ($v && !empty($v['turma_id'])) {
-                    if ($this->aluno->adicionarTurmaAluno($aluno_id, (int) $v['turma_id'])) {
-                        $vinculados++;
-                    }
+            if ($turma_destino > 0) {
+                if ($this->aluno->adicionarTurmaAluno($aluno_id, $turma_destino)) {
+                    $vinculados++;
                 }
             }
         }
 
-        $msg = "Importação SIGAA: {$criados} aluno(s) novo(s)";
+        $rotulo = trim((string) ($candidatos[0]['nome_curso'] ?? $cod)) . ' — ' . $serie . 'º';
+        $msg = "Importação SIGAA ({$rotulo}): {$criados} aluno(s) novo(s)";
         if ($vinculados > 0) {
             $msg .= ", {$vinculados} vinculado(s) à turma";
         }
-        $msg .= ", {$ja_existiam} já existiam";
+        $msg .= ", {$ja_existiam} já existiam no cadastro";
         if ($falhas > 0) {
             $msg .= ", {$falhas} falha(s)";
+        }
+        if ($turma_destino < 1) {
+            $msg .= '. Sem turma EduCuidar vinculada — cadastros criados sem associação de turma.';
         }
         if ($json->atualizadoEm()) {
             $msg .= ' (JSON de ' . $json->atualizadoEm() . ')';
