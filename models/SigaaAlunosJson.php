@@ -123,7 +123,7 @@ class SigaaAlunosJson {
 
     /**
      * Alunos do JSON para um curso+série SIGAA.
-     * @return list<array{cpf:string,nome:string,nome_social:string,email:string,matricula:string,data_nascimento:?string}>
+     * @return list<array{cpf:string,nome:string,nome_social:string,email:string,matricula:string,data_nascimento:?string,cod_curso:string,serie:int}>
      */
     public function alunosDaTurma($cod_curso, $serie) {
         $this->carregar();
@@ -133,11 +133,7 @@ class SigaaAlunosJson {
 
         foreach ($this->iterarAlunosCurso() as $item) {
             $curso = $item['curso'];
-            if (!$this->ehIntegrado($curso)) {
-                continue;
-            }
-            $status = strtoupper(trim((string) ($curso['status_discente'] ?? '')));
-            if ($status !== '' && $status !== 'ATIVO') {
+            if (!$this->cursoIntegradoAtivo($curso)) {
                 continue;
             }
             if (trim((string) ($curso['cod_curso'] ?? '')) !== $cod) {
@@ -146,31 +142,81 @@ class SigaaAlunosJson {
             if ((int) ($curso['serie'] ?? 0) !== $serie) {
                 continue;
             }
-            $cpf = $item['cpf'];
-            if ($cpf === '' || isset($por_cpf[$cpf])) {
+            $aluno = $this->montarAluno($item, $curso);
+            if ($aluno === null || isset($por_cpf[$aluno['cpf']])) {
                 continue;
             }
-            $perfil = $item['perfil'];
-            $nome_social = trim((string) ($perfil['nome_social'] ?? ''));
-            $nome = trim((string) ($perfil['nome_completo'] ?? $perfil['nome_civil'] ?? $item['nome_item'] ?? ''));
-            $matricula = (string) ($curso['matricula'] ?? $item['matricula_item'] ?? '');
-            $nasc = $perfil['data_nascimento'] ?? null;
-            if (is_string($nasc) && preg_match('/^\d{4}-\d{2}-\d{2}/', $nasc)) {
-                $nasc = substr($nasc, 0, 10);
-            } else {
-                $nasc = null;
-            }
-            $por_cpf[$cpf] = [
-                'cpf' => $cpf,
-                'nome' => $nome,
-                'nome_social' => $nome_social,
-                'email' => trim((string) ($perfil['email'] ?? '')),
-                'matricula' => $matricula,
-                'data_nascimento' => $nasc,
-            ];
+            $por_cpf[$aluno['cpf']] = $aluno;
         }
 
-        $lista = array_values($por_cpf);
+        return $this->ordenarPorNome(array_values($por_cpf));
+    }
+
+    /**
+     * Todos os alunos de cursos integrados ativos no JSON (um por CPF).
+     * Inclui cod_curso/serie do primeiro vínculo ativo encontrado.
+     * @return list<array>
+     */
+    public function listarAlunosIntegradosAtivos() {
+        $this->carregar();
+        $por_cpf = [];
+        foreach ($this->iterarAlunosCurso() as $item) {
+            $curso = $item['curso'];
+            if (!$this->cursoIntegradoAtivo($curso)) {
+                continue;
+            }
+            if ((int) ($curso['serie'] ?? 0) < 1) {
+                continue;
+            }
+            $aluno = $this->montarAluno($item, $curso);
+            if ($aluno === null || isset($por_cpf[$aluno['cpf']])) {
+                continue;
+            }
+            $por_cpf[$aluno['cpf']] = $aluno;
+        }
+        return $this->ordenarPorNome(array_values($por_cpf));
+    }
+
+    private function cursoIntegradoAtivo(array $curso) {
+        if (!$this->ehIntegrado($curso)) {
+            return false;
+        }
+        $status = strtoupper(trim((string) ($curso['status_discente'] ?? '')));
+        return $status === '' || $status === 'ATIVO';
+    }
+
+    private function montarAluno(array $item, array $curso) {
+        $cpf = $item['cpf'];
+        if ($cpf === '' || strlen($cpf) !== 11) {
+            return null;
+        }
+        $perfil = $item['perfil'];
+        $nome_social = trim((string) ($perfil['nome_social'] ?? ''));
+        $nome = trim((string) ($perfil['nome_completo'] ?? $perfil['nome_civil'] ?? $item['nome_item'] ?? ''));
+        if ($nome === '') {
+            return null;
+        }
+        $matricula = (string) ($curso['matricula'] ?? $item['matricula_item'] ?? '');
+        $nasc = $perfil['data_nascimento'] ?? null;
+        if (is_string($nasc) && preg_match('/^\d{4}-\d{2}-\d{2}/', $nasc)) {
+            $nasc = substr($nasc, 0, 10);
+        } else {
+            $nasc = null;
+        }
+        return [
+            'cpf' => $cpf,
+            'nome' => $nome,
+            'nome_social' => $nome_social,
+            'email' => trim((string) ($perfil['email'] ?? '')),
+            'matricula' => $matricula,
+            'data_nascimento' => $nasc,
+            'cod_curso' => trim((string) ($curso['cod_curso'] ?? '')),
+            'serie' => (int) ($curso['serie'] ?? 0),
+            'nome_curso' => (string) ($curso['nome_curso'] ?? ''),
+        ];
+    }
+
+    private function ordenarPorNome(array $lista) {
         usort($lista, static function ($a, $b) {
             return strcasecmp($a['nome'], $b['nome']);
         });

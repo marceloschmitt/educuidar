@@ -31,6 +31,13 @@ window.ALUNOS_FILTROS = {
                     <a href="importar_alunos.php" class="btn btn-success btn-sm me-2">
                         <i class="bi bi-upload"></i> Importar CSV
                     </a>
+                    <form method="POST" action="alunos.php" class="d-inline me-2"
+                          onsubmit="return confirm('Importar do JSON do SIGAA os alunos integrados ativos que ainda não existem no EduCuidar?');">
+                        <input type="hidden" name="action" value="importar_sigaa">
+                        <button type="submit" class="btn btn-outline-primary btn-sm">
+                            <i class="bi bi-cloud-download"></i> Importar do SIGAA
+                        </button>
+                    </form>
                     <?php endif; ?>
                     <button type="button" class="btn btn-primary btn-sm" data-bs-toggle="modal" data-bs-target="#modalAluno" id="btnNovoAluno">
                         <i class="bi bi-plus-circle"></i> Novo Aluno

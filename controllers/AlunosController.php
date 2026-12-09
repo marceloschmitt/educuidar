@@ -251,7 +251,72 @@ class AlunosController extends Controller {
             $this->update();
         } elseif ($action == 'delete' && isset($_POST['id'])) {
             $this->delete();
+        } elseif ($action == 'importar_sigaa') {
+            $this->importarSigaa();
         }
+    }
+
+    /**
+     * Cria no EduCuidar os alunos do JSON SIGAA (integrados ativos) que ainda não existem.
+     */
+    private function importarSigaa() {
+        if (!$this->user->isAdmin()) {
+            $this->setError('Apenas administradores podem importar alunos do SIGAA.');
+            $this->redirect('alunos.php');
+            return;
+        }
+
+        $json = new SigaaAlunosJson();
+        if ($json->erro()) {
+            $this->setError($json->erro());
+            $this->redirect('alunos.php');
+            return;
+        }
+
+        $vinculo = new TurmaSigaaVinculo($this->db);
+        $candidatos = $json->listarAlunosIntegradosAtivos();
+        $criados = 0;
+        $vinculados = 0;
+        $ja_existiam = 0;
+        $falhas = 0;
+
+        foreach ($candidatos as $dados) {
+            $existente = $this->aluno->findByCpf($dados['cpf']);
+            if ($existente) {
+                $ja_existiam++;
+                continue;
+            }
+            if (!$this->aluno->createBasicoSigaa($dados)) {
+                $falhas++;
+                continue;
+            }
+            $criados++;
+            $aluno_id = (int) $this->aluno->id;
+            $cod = (string) ($dados['cod_curso'] ?? '');
+            $serie = (int) ($dados['serie'] ?? 0);
+            if ($cod !== '' && $serie > 0) {
+                $v = $vinculo->porSigaa($cod, $serie, '');
+                if ($v && !empty($v['turma_id'])) {
+                    if ($this->aluno->adicionarTurmaAluno($aluno_id, (int) $v['turma_id'])) {
+                        $vinculados++;
+                    }
+                }
+            }
+        }
+
+        $msg = "Importação SIGAA: {$criados} aluno(s) novo(s)";
+        if ($vinculados > 0) {
+            $msg .= ", {$vinculados} vinculado(s) à turma";
+        }
+        $msg .= ", {$ja_existiam} já existiam";
+        if ($falhas > 0) {
+            $msg .= ", {$falhas} falha(s)";
+        }
+        if ($json->atualizadoEm()) {
+            $msg .= ' (JSON de ' . $json->atualizadoEm() . ')';
+        }
+        $this->setSuccess($msg);
+        $this->redirect('alunos.php');
     }
     
     /**
