@@ -21,11 +21,22 @@ if (!$termo) {
     exit;
 }
 
+if (!TermoAutorizacao::podeEditar($termo)) {
+    $_SESSION['error'] = 'Esta autorização não pode mais ser editada: a data prevista do evento já passou.';
+    header('Location: termo_autorizacao_ver.php?id=' . $termo_id);
+    exit;
+}
+
 $ano_corrente = $configuracao->getAnoCorrente();
 $turmas = $turmaModel->getTurmasPorAnoCorrente($ano_corrente);
 $turma_ids_atuais = array_map('intval', array_column($termo['turmas'] ?? [], 'id'));
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'atualizar') {
+    if (!TermoAutorizacao::podeEditar($termo)) {
+        $_SESSION['error'] = 'Esta autorização não pode mais ser editada: a data prevista do evento já passou.';
+        header('Location: termo_autorizacao_ver.php?id=' . $termo_id);
+        exit;
+    }
     $titulo = trim($_POST['titulo'] ?? '');
     $objetivo = trim($_POST['objetivo'] ?? '');
     $data_raw = trim($_POST['data_evento'] ?? '');

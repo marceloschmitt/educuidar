@@ -98,6 +98,31 @@ class TermoAutorizacao {
         return trim((string) ($termo['texto_autorizacao'] ?? '')) !== '';
     }
 
+    /**
+     * True quando a data prevista do evento já passou (hoje > data_evento).
+     * No dia do evento ainda é possível editar.
+     */
+    public static function eventoJaPassou($termo_ou_data, $referencia = null) {
+        $data = is_array($termo_ou_data)
+            ? ($termo_ou_data['data_evento'] ?? '')
+            : (string) $termo_ou_data;
+        $data = substr(trim((string) $data), 0, 10);
+        if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $data)) {
+            return false;
+        }
+        $hoje = $referencia
+            ? substr((string) $referencia, 0, 10)
+            : date('Y-m-d');
+        if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $hoje)) {
+            $hoje = date('Y-m-d');
+        }
+        return $data < $hoje;
+    }
+
+    public static function podeEditar(array $termo, $referencia = null) {
+        return !self::eventoJaPassou($termo, $referencia);
+    }
+
     public static function estaVisivelPais(array $termo) {
         return (int) ($termo['visivel_pais'] ?? 0) === 1;
     }
@@ -267,6 +292,9 @@ class TermoAutorizacao {
         $this->garantirTabelas();
         $termo = $this->getById($termo_id);
         if (!$termo) {
+            return false;
+        }
+        if (!self::podeEditar($termo)) {
             return false;
         }
 

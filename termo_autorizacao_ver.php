@@ -211,10 +211,14 @@ require __DIR__ . '/includes/header.php';
 
     <?php if ($pode_gerenciar || TermoAutorizacao::temPdf($termo) || $user->isAdmin()): ?>
     <div class="d-flex flex-wrap align-items-center gap-2 border-start border-secondary border-2 ps-3 ms-1">
-        <?php if ($pode_gerenciar): ?>
+        <?php if ($pode_gerenciar && TermoAutorizacao::podeEditar($termo)): ?>
         <a href="termo_autorizacao_editar.php?id=<?php echo (int) $termo['id']; ?>" class="btn btn-primary btn-sm">
             <i class="bi bi-pencil"></i> Editar
         </a>
+        <?php elseif ($pode_gerenciar && TermoAutorizacao::eventoJaPassou($termo)): ?>
+        <span class="btn btn-outline-secondary btn-sm disabled" title="A data prevista do evento já passou">
+            <i class="bi bi-lock"></i> Edição encerrada
+        </span>
         <?php endif; ?>
         <?php if (TermoAutorizacao::temPdf($termo)): ?>
         <a href="termo_autorizacao_pdf.php?id=<?php echo (int) $termo['id']; ?>" class="btn btn-info btn-sm text-white" target="_blank">
