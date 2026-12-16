@@ -8,7 +8,8 @@ $is_nivel1 = $user->isNivel1();
 $is_nivel2 = $user->isNivel2();
 
 $can_view_eventos = $is_admin || $is_nivel0 || $is_nivel1 || $is_nivel2;
-$pode_ver_alertas = $is_admin || $is_nivel0 || $is_nivel1 || $user->isCoordenador();
+$is_professor = $user->isProfessor();
+$pode_ver_alertas = $is_admin || $is_nivel0 || $is_nivel1 || $user->isCoordenador() || $is_professor;
 $pode_ver_termos = $is_admin || $is_nivel0 || $is_nivel1 || $is_nivel2;
 $can_view_alunos = $is_admin || $is_nivel0 || $is_nivel1 || $is_nivel2
     || $user_level_session === 'nivel0' || $user_level_session === 'nivel1'
@@ -46,7 +47,7 @@ $can_view_alunos = $is_admin || $is_nivel0 || $is_nivel1 || $is_nivel2
             <i class="bi bi-calendar-week"></i> Horários
         </a>
     </li>
-    <?php if ($pode_ver_alertas && !$is_nivel2): ?>
+    <?php if ($pode_ver_alertas && (!$is_nivel2 || $is_professor || $user->isCoordenador())): ?>
     <li class="nav-item">
         <a class="nav-link <?php echo $current_page === 'alertas.php' ? 'active' : ''; ?>" href="alertas.php">
             <i class="bi bi-exclamation-triangle"></i> Alertas

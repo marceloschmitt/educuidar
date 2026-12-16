@@ -35,7 +35,10 @@ if (!is_array($ids)) {
 }
 
 $alerta_gerado = new AlertaGerado($db);
-$visiveis = $alerta_gerado->getNaoNotificados(getCursosCoordenadosPermitidos($user));
+$visiveis = $alerta_gerado->getNaoNotificados([
+    'cursos_permitidos' => getCursosCoordenadosPermitidos($user),
+    'turma_ids' => escopoTurmaIdsDoUsuario($user, $db),
+]);
 $ids_permitidos = array_map(function ($row) {
     return (int) ($row['id'] ?? 0);
 }, $visiveis);

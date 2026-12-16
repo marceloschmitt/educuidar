@@ -297,7 +297,40 @@ if (!function_exists('usuarioPodeVerPopupAlertas')) {
         if (!$user || !$user_id || $user->isNivel2()) {
             return false;
         }
-        return $user->isAdmin() || $user->isNivel0() || $user->isCoordenador($user_id);
+        // Professor (mesmo nivel0) vê popup só dos alunos do seu escopo
+        if ($user->isProfessor() || $user->isAdmin() || $user->isNivel0() || $user->isCoordenador($user_id)) {
+            return true;
+        }
+        return $user->isNivel1();
+    }
+}
+
+if (!function_exists('usuarioPodeEditarEducacaoEspecial')) {
+    /**
+     * Coordenador e usuários "gerais" (admin / não-professor).
+     * Professor puro não marca/desmarca educação especial.
+     */
+    function usuarioPodeEditarEducacaoEspecial($user, $user_id = null) {
+        $user_id = $user_id ?? ($_SESSION['user_id'] ?? null);
+        if (!$user || !$user->isLoggedIn()) {
+            return false;
+        }
+        if ($user->isAdmin()) {
+            return true;
+        }
+        $tipo = mb_strtolower(trim((string) $user->getUserType()), 'UTF-8');
+        if ($tipo === 'geral') {
+            return true;
+        }
+        if ($user->isCoordenador($user_id)) {
+            return true;
+        }
+        // Professor sem coordenação: não
+        if ($user->isProfessor()) {
+            return false;
+        }
+        // Demais tipos de staff (Assistência, NAPNE, Nível 1, etc.)
+        return $user->isNivel0() || $user->isNivel1();
     }
 }
 
@@ -454,7 +487,11 @@ if (!function_exists('obterAlertasLoginPopup')) {
         }
 
         $alerta_gerado = new AlertaGerado($db);
-        return $alerta_gerado->getNaoNotificados(getCursosCoordenadosPermitidos($user, $user_id));
+        $filtros = [
+            'cursos_permitidos' => getCursosCoordenadosPermitidos($user, $user_id),
+            'turma_ids' => escopoTurmaIdsDoUsuario($user, $db),
+        ];
+        return $alerta_gerado->getNaoNotificados($filtros);
     }
 }
 

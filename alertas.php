@@ -17,8 +17,9 @@ if (!$user->isLoggedIn()) {
 }
 
 $user_id = $_SESSION['user_id'] ?? null;
-$pode_ver = $user->isAdmin() || $user->isNivel0() || $user->isNivel1() || $user->isCoordenador($user_id);
-if (!$pode_ver || $user->isNivel2()) {
+$pode_ver = $user->isAdmin() || $user->isNivel0() || $user->isNivel1()
+    || $user->isCoordenador($user_id) || $user->isProfessor();
+if (!$pode_ver || ($user->isNivel2() && !$user->isProfessor() && !$user->isCoordenador($user_id))) {
     header('Location: index.php');
     exit;
 }
@@ -38,6 +39,8 @@ foreach ($regras as $regra_item) {
 
 $cursos_coordenados = [];
 $cursos_permitidos = getCursosCoordenadosPermitidos($user, $user_id);
+$escopo_turmas = escopoTurmaIdsDoUsuario($user, $db);
+
 if ($cursos_permitidos !== null) {
     $cursos_coordenados = $user->getCursosCoordenados($user_id);
     if ($filtro_curso && !in_array((int) $filtro_curso, $cursos_permitidos, true)) {
@@ -48,11 +51,34 @@ if ($cursos_permitidos !== null) {
     }));
 }
 
+if (is_array($escopo_turmas)) {
+    if ($filtro_turma && !in_array((int) $filtro_turma, $escopo_turmas, true)) {
+        $filtro_turma = '';
+    }
+    $turmas_ano_corrente = array_values(array_filter($turmas_ano_corrente, function ($t) use ($escopo_turmas) {
+        return in_array((int) ($t['id'] ?? 0), $escopo_turmas, true);
+    }));
+    $cursos_ids_escopo = [];
+    foreach ($turmas_ano_corrente as $t) {
+        if (!empty($t['curso_id'])) {
+            $cursos_ids_escopo[(int) $t['curso_id']] = true;
+        }
+    }
+    if (!empty($cursos_ids_escopo)) {
+        $cursos = array_values(array_filter($cursos, function ($c) use ($cursos_ids_escopo) {
+            return isset($cursos_ids_escopo[(int) ($c['id'] ?? 0)]);
+        }));
+    } else {
+        $cursos = [];
+    }
+}
+
 $alertas = $alerta_gerado->getAll([
     'curso_id' => $filtro_curso ?: null,
     'turma_id' => $filtro_turma ?: null,
     'regra_id' => $filtro_regra ?: null,
     'cursos_permitidos' => $cursos_permitidos,
+    'turma_ids' => $escopo_turmas,
 ]);
 
 $alunos_map = [];
@@ -82,7 +108,17 @@ require_once 'includes/header.php';
                 <?php endif; ?>
             </div>
             <div class="card-body">
-                <?php if (!empty($cursos_coordenados)): ?>
+                <?php if (is_array($escopo_turmas)): ?>
+                <div class="alert alert-info py-2 mb-3">
+                    <i class="bi bi-funnel"></i>
+                    Exibindo alertas apenas das turmas em que você atua
+                    <?php if (!empty($cursos_coordenados)): ?>
+                        (grade e/ou cursos coordenados)
+                    <?php else: ?>
+                        (grade)
+                    <?php endif; ?>.
+                </div>
+                <?php elseif (!empty($cursos_coordenados)): ?>
                 <div class="alert alert-info py-2 mb-3">
                     <i class="bi bi-funnel"></i>
                     Exibindo alertas dos cursos que você coordena:

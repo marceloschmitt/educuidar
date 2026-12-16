@@ -12,8 +12,9 @@ if (!$user->isLoggedIn()) {
     exit;
 }
 
-$pode_ver = $user->isAdmin() || $user->isNivel0() || $user->isNivel1() || $user->isNivel2();
-$pode_editar = $user->isAdmin() || $user->isNivel0() || $user->isNivel1();
+$pode_ver = $user->isAdmin() || $user->isNivel0() || $user->isNivel1() || $user->isNivel2()
+    || $user->isProfessor() || $user->isCoordenador();
+$pode_editar = usuarioPodeEditarEducacaoEspecial($user);
 if (!$pode_ver) {
     header('Location: index.php');
     exit;
@@ -21,7 +22,7 @@ if (!$pode_ver) {
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'educacao_especial') {
     if (!$pode_editar) {
-        $_SESSION['error'] = 'Você não tem permissão para alterar este dado.';
+        $_SESSION['error'] = 'Apenas coordenadores e usuários gerais podem alterar educação especial.';
     } else {
         $aluno_id = (int) ($_POST['aluno_id'] ?? 0);
         $educacao_especial = !empty($_POST['educacao_especial']);
@@ -74,6 +75,9 @@ require __DIR__ . '/includes/header.php';
     <div class="card-body border-bottom small text-muted">
         Marque <strong>Educação especial</strong> quando o aluno for maior de idade, mas continuar
         precisando de autorização dos pais nos eventos.
+        <?php if (!$pode_editar): ?>
+        <br>Apenas coordenadores e usuários gerais podem alterar essa marca.
+        <?php endif; ?>
     </div>
     <div class="card-body p-0">
         <?php if (empty($lista)): ?>

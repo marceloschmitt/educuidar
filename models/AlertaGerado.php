@@ -101,7 +101,11 @@ class AlertaGerado {
         return $this->aplicarFiltrosExibicao($rows, $filtros);
     }
 
-    public function getNaoNotificados($cursos_permitidos = null) {
+    /**
+     * @param array|null $filtros_ou_cursos null = sem filtro; array de ids de curso (legado)
+     *        ou ['cursos_permitidos'=>?, 'turma_ids'=>?]
+     */
+    public function getNaoNotificados($filtros_ou_cursos = null) {
         $query = "SELECT ag.*,
                          COALESCE(NULLIF(a.nome_social, ''), a.nome) AS aluno_nome,
                          a.foto,
@@ -117,17 +121,17 @@ class AlertaGerado {
         $stmt->execute();
         $rows = array_map([$this, 'paraExibicao'], $stmt->fetchAll());
 
-        if (!is_array($cursos_permitidos)) {
-            return $rows;
+        $filtros = [];
+        if (is_array($filtros_ou_cursos)) {
+            if (array_key_exists('cursos_permitidos', $filtros_ou_cursos)
+                || array_key_exists('turma_ids', $filtros_ou_cursos)) {
+                $filtros = $filtros_ou_cursos;
+            } else {
+                // legado: lista de curso_ids
+                $filtros['cursos_permitidos'] = $filtros_ou_cursos;
+            }
         }
-        if (empty($cursos_permitidos)) {
-            return [];
-        }
-
-        $cursos_permitidos = array_map('intval', $cursos_permitidos);
-        return array_values(array_filter($rows, function ($row) use ($cursos_permitidos) {
-            return in_array((int) ($row['curso_id'] ?? 0), $cursos_permitidos, true);
-        }));
+        return $this->aplicarFiltrosExibicao($rows, $filtros);
     }
 
     /**
@@ -230,6 +234,16 @@ class AlertaGerado {
             }
             $rows = array_filter($rows, function ($row) use ($cursos) {
                 return in_array((int) ($row['curso_id'] ?? 0), $cursos, true);
+            });
+        }
+
+        if (is_array($filtros['turma_ids'] ?? null)) {
+            $turmas = array_map('intval', $filtros['turma_ids']);
+            if (empty($turmas)) {
+                return [];
+            }
+            $rows = array_filter($rows, function ($row) use ($turmas) {
+                return in_array((int) ($row['turma_id'] ?? 0), $turmas, true);
             });
         }
 
