@@ -154,6 +154,61 @@ foreach ($por_dia_turma as $row) {
     }
 }
 
+// Top 5 por % do SIGAA não depende de haver eventos do tipo filtrado: monta as
+// turmas a partir do ranking (e da lista do ano), reaproveitando cor quando já existe.
+$series_top = $series_turma;
+if ($top_por_percentual) {
+    $turmas_por_id = [];
+    foreach ($turmas_ano_corrente_lista as $t) {
+        $turmas_por_id[(int) $t['id']] = $t;
+    }
+    $idx_cor = count($series_turma);
+    $ordenadas = [];
+    foreach ($turmas_ano_corrente_lista as $t) {
+        $tid = (int) $t['id'];
+        if (empty($top_alunos_por_turma[$tid])) {
+            continue;
+        }
+        if (!isset($series_top[$tid])) {
+            $series_top[$tid] = [
+                'id' => $tid,
+                'label' => trim(($t['curso_nome'] ?? '') . ' ' . (int) $t['ano_curso'] . 'º'),
+                'cor' => $paleta[$idx_cor % count($paleta)],
+                'total' => 0,
+                'mensal' => array_fill(0, $ultimo_mes, 0),
+                'dias' => array_fill(0, 7, 0),
+            ];
+            $idx_cor++;
+        }
+        $ordenadas[$tid] = $series_top[$tid];
+    }
+    foreach ($top_alunos_por_turma as $tid => $_) {
+        $tid = (int) $tid;
+        if (isset($ordenadas[$tid])) {
+            continue;
+        }
+        if (!isset($series_top[$tid])) {
+            $t = $turmas_por_id[$tid] ?? null;
+            $series_top[$tid] = [
+                'id' => $tid,
+                'label' => $t
+                    ? trim(($t['curso_nome'] ?? '') . ' ' . (int) $t['ano_curso'] . 'º')
+                    : ('Turma #' . $tid),
+                'cor' => $paleta[$idx_cor % count($paleta)],
+                'total' => 0,
+                'mensal' => array_fill(0, $ultimo_mes, 0),
+                'dias' => array_fill(0, 7, 0),
+            ];
+            $idx_cor++;
+        }
+        $ordenadas[$tid] = $series_top[$tid];
+    }
+    $series_top = $ordenadas;
+}
+$mostrar_top5 = $top_por_percentual
+    ? !empty($series_top)
+    : ($total_selecionado > 0 && !empty($series_turma));
+
 $dias_nomes = ['Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb', 'Dom'];
 $indices_dias = [0, 1, 2, 3, 4];
 if ($incluir_sabados) $indices_dias[] = 5;
@@ -371,9 +426,12 @@ $altura_barras_turma = max(120, count($series_turma) * 30 + 30) + $altura_legend
     </div>
 </div>
 
-<h6 class="mb-3">Top 5 alunos por turma<?php echo $sufixo_titulo; ?><?php if ($top_por_percentual): ?> <span class="text-muted fw-normal">— por percentual de faltas no SIGAA</span><?php endif; ?></h6>
+<?php endif; ?>
+
+<?php if ($mostrar_top5): ?>
+<h6 class="mb-3">Top 5 alunos por turma<?php echo $top_por_percentual ? '' : $sufixo_titulo; ?><?php if ($top_por_percentual): ?> <span class="text-muted fw-normal">— por percentual de faltas no SIGAA</span><?php endif; ?></h6>
 <div class="row g-3 mb-4">
-    <?php foreach ($series_turma as $tid => $serie): ?>
+    <?php foreach ($series_top as $tid => $serie): ?>
     <?php $top = $top_alunos_por_turma[$tid] ?? []; ?>
     <div class="col-lg-6">
         <div class="card h-100">
@@ -382,7 +440,9 @@ $altura_barras_turma = max(120, count($series_turma) * 30 + 30) + $altura_legend
                     <span class="dashboard-turma-cor" style="background-color: <?php echo $serie['cor']; ?>;"></span>
                     <?php echo htmlspecialchars($serie['label']); ?>
                 </h6>
+                <?php if (!$top_por_percentual): ?>
                 <span class="text-muted small"><?php echo number_format($serie['total'], 0, ',', '.'); ?> <?php echo strtolower($rotulo_ocorrencias); ?></span>
+                <?php endif; ?>
             </div>
             <div class="card-body p-0">
                 <?php if (empty($top)): ?>
@@ -429,7 +489,9 @@ $altura_barras_turma = max(120, count($series_turma) * 30 + 30) + $altura_legend
     </div>
     <?php endforeach; ?>
 </div>
+<?php endif; ?>
 
+<?php if ($total_selecionado > 0): ?>
 <div class="card mb-4">
     <div class="card-header">
         <h6 class="mb-0"><?php echo $rotulo_ocorrencias; ?> por dia da semana e turma<?php echo $sufixo_titulo; ?></h6>
@@ -439,7 +501,6 @@ $altura_barras_turma = max(120, count($series_turma) * 30 + 30) + $altura_legend
         <div class="small text-muted mt-2">Clique na legenda para ligar ou desligar uma turma.</div>
     </div>
 </div>
-
 <?php endif; ?>
 
 <?php if (!empty($disciplinas_chart)): ?>
