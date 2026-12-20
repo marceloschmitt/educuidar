@@ -72,13 +72,15 @@ foreach ($alunos as $a) {
 
     $nome = trim((string) ($a['nome_social'] ?? '')) !== '' ? $a['nome_social'] : $a['nome'];
     $notas_resumo = array_filter(array_column($disciplinas, 'notas'));
+    $reprovacoes = count(array_filter(array_column($notas_resumo, 'reprovado')));
     $grupos[$chave]['alunos'][] = [
         'nome' => $nome,
         'matricula' => $a['numero_matricula'] ?? '',
         'turma' => $agrupar === 'curso' ? (int) $a['ano_curso'] . 'º ano' : null,
         'geral' => FrequenciaDisciplina::resumoGeral(array_values($freq_aluno)),
-        'reprovacoes' => count(array_filter(array_column($notas_resumo, 'reprovado'))),
-        'retido' => in_array(true, array_column($notas_resumo, 'retido'), true),
+        'reprovacoes' => $reprovacoes,
+        'repete_ano' => $reprovacoes > NotaDisciplina::MAXIMO_REPROVACOES
+            || in_array(true, array_column($notas_resumo, 'retido'), true),
         'disciplinas' => $disciplinas,
     ];
 }
@@ -129,6 +131,19 @@ function boletimTrimestre(array $t, $media) {
     $title = 'Nota ' . ($t['nota'] === null ? '—' : NotaDisciplina::formatar($t['nota']))
         . ' · recuperação ' . NotaDisciplina::formatar($t['recuperacao']);
     return boletimNota($vale, $classe, $title) . ($vale === $t['recuperacao'] && $vale !== $t['nota'] ? '<sup class="text-muted">R</sup>' : '');
+}
+
+/** Nota do exame e, entre parênteses, quanto precisava (ou ainda precisa) tirar para passar. */
+function boletimExame(array $n) {
+    $html = boletimNota($n['exame']);
+    if ($n['exame_necessario'] === null || ($n['exame'] === null && $n['reprovado'])) {
+        return $html;
+    }
+    $verbo = $n['exame'] === null ? 'precisa' : 'precisava';
+    $texto = $n['exame_necessario'] > 10
+        ? 'não alcança'
+        : $verbo . ' ' . NotaDisciplina::formatar($n['exame_necessario']);
+    return $html . ' <span class="small text-muted">(' . $texto . ')</span>';
 }
 
 function boletimMediaTrimestres(array $n, $media) {
@@ -204,12 +219,14 @@ require __DIR__ . '/includes/header.php';
             Em cada trimestre vale a maior nota entre a do trimestre e a da recuperação (<sup>R</sup> quando a recuperação
             foi maior; passe o mouse para ver as duas).
             Passa sem exame com média dos trimestres a partir de <?php echo $media; ?>; abaixo disso vai para o exame, e a média
-            final passa a ser 60% da média dos trimestres e 40% do exame, aprovando a partir de <?php echo $media_exame; ?>.
+            final passa a ser 60% da média dos trimestres e 40% do exame, aprovando a partir de <?php echo $media_exame; ?>
+            (entre parênteses, ao lado do exame, a nota que o aluno precisava tirar).
             Cores: <span class="text-warning-emphasis fw-semibold">trimestre abaixo de <?php echo $media; ?></span>,
             <span class="text-success fw-semibold">aprovado</span>, <span class="text-danger fw-semibold">reprovado ou exame</span>,
             faltas acima de <?php echo $limite_faltas; ?>% em vermelho. Média dos trimestres em cinza enquanto faltar trimestre.
-            Quem fica retido na série tem as demais disciplinas marcadas pelo SIGAA como "Reprovado em todo período letivo";
-            aqui elas aparecem como "Retido pelas outras disciplinas".
+            <span class="boletim-repete-ano-legenda">Fundo vermelho</span>: reprovado em mais de
+            <?php echo NotaDisciplina::MAXIMO_REPROVACOES; ?> disciplinas, repete o ano inteiro. Nesse caso o SIGAA marca as demais
+            disciplinas como "Reprovado em todo período letivo"; aqui elas aparecem como "Retido pelas outras disciplinas".
         </p>
     </div>
 </div>
@@ -227,11 +244,13 @@ require __DIR__ . '/includes/header.php';
 
 <?php foreach ($grupos as $grupo): ?>
 <section class="boletim-grupo mb-4">
+    <?php $repetem = count(array_filter(array_column($grupo['alunos'], 'repete_ano'))); ?>
     <h5 class="boletim-grupo-titulo"><?php echo htmlspecialchars($grupo['titulo']); ?>
-        <span class="small text-muted fw-normal">(<?php echo count($grupo['alunos']) === 1 ? '1 aluno' : count($grupo['alunos']) . ' alunos'; ?>)</span></h5>
+        <span class="small text-muted fw-normal">(<?php echo count($grupo['alunos']) === 1 ? '1 aluno' : count($grupo['alunos']) . ' alunos'; ?><?php
+            echo $repetem ? ', <span class="text-danger">' . ($repetem === 1 ? '1 repete' : $repetem . ' repetem') . ' o ano</span>' : ''; ?>)</span></h5>
 
     <?php foreach ($grupo['alunos'] as $aluno): ?>
-    <div class="card boletim-aluno mb-2" data-nome="<?php echo htmlspecialchars(mb_strtolower($aluno['nome'], 'UTF-8')); ?>">
+    <div class="card boletim-aluno mb-2<?php echo $aluno['repete_ano'] ? ' boletim-repete-ano' : ''; ?>" data-nome="<?php echo htmlspecialchars(mb_strtolower($aluno['nome'], 'UTF-8')); ?>">
         <div class="card-header py-2 d-flex justify-content-between align-items-baseline flex-wrap gap-2">
             <span>
                 <strong><?php echo htmlspecialchars($aluno['nome']); ?></strong>
@@ -241,8 +260,8 @@ require __DIR__ . '/includes/header.php';
                 <?php if ($aluno['matricula'] !== ''): ?>
                 <span class="small text-muted">· matrícula <?php echo htmlspecialchars($aluno['matricula']); ?></span>
                 <?php endif; ?>
-                <?php if ($aluno['retido']): ?>
-                <span class="badge text-bg-danger ms-1">Retido na série</span>
+                <?php if ($aluno['repete_ano']): ?>
+                <span class="badge text-bg-danger ms-1">Repete o ano</span>
                 <?php endif; ?>
                 <?php if ($aluno['reprovacoes']): ?>
                 <span class="small text-danger ms-1">
@@ -290,7 +309,7 @@ require __DIR__ . '/includes/header.php';
                         <td class="text-center text-nowrap"><?php echo $n ? boletimTrimestre($n['trimestres'][$i], $media) : '<span class="text-muted">—</span>'; ?></td>
                         <?php endfor; ?>
                         <td class="text-center text-nowrap"><?php echo $n ? boletimMediaTrimestres($n, $media) : '<span class="text-muted">—</span>'; ?></td>
-                        <td class="text-center"><?php echo boletimNota($n['exame'] ?? null); ?></td>
+                        <td class="text-center text-nowrap"><?php echo $n ? boletimExame($n) : '<span class="text-muted">—</span>'; ?></td>
                         <td class="text-center">
                             <?php echo boletimNota($n['media_final'] ?? null, boletimClasseResultado($n['aprovado'] ?? null), '', 'fw-bold'); ?>
                         </td>
@@ -314,7 +333,7 @@ require __DIR__ . '/includes/header.php';
                             </span>
                             <?php else:
                             echo $situacao !== '' && $situacao !== 'matriculado'
-                                ? htmlspecialchars(mb_strtoupper(mb_substr($situacao, 0, 1, 'UTF-8'), 'UTF-8') . mb_substr($situacao, 1, null, 'UTF-8'))
+                                ? htmlspecialchars($n['situacao_legivel'])
                                 : '<span class="text-muted">—</span>';
                             endif; ?>
                         </td>

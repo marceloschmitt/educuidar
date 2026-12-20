@@ -506,6 +506,30 @@ body {
     min-width: 200px;
 }
 
+.boletim-repete-ano {
+    background-color: #fbe4e4;
+    border-color: #e8a5a5;
+}
+
+.boletim-repete-ano .card-header {
+    background-color: #f6cfcf;
+}
+
+.boletim-repete-ano .table {
+    --bs-table-bg: transparent;
+}
+
+.boletim-repete-ano .table-light {
+    --bs-table-bg: #f6d9d9;
+}
+
+.boletim-repete-ano-legenda {
+    padding: 0 0.3rem;
+    border-radius: 0.2rem;
+    background-color: #f6cfcf;
+    color: #212529;
+}
+
 @media (max-width: 767.98px) {
     .main-content {
         padding-top: 60px;

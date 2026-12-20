@@ -59,11 +59,6 @@
         return '<span class="text-muted text-decoration-line-through">' + (valor === null ? '–' : numeroNota(valor)) + '</span>';
     }
 
-    function situacaoLegivel(situacao) {
-        var texto = String(situacao || '').toLowerCase();
-        return texto.charAt(0).toUpperCase() + texto.slice(1);
-    }
-
     function montarNotas(n, media) {
         var partes = [];
         n.trimestres.forEach(function (t, i) {
@@ -85,8 +80,13 @@
                 : nota(n.media_trimestres, 'text-muted', 'Parcial: faltam trimestres');
             partes.push('<span class="text-muted">Média tri</span> ' + mediaTri);
         }
-        if (n.exame !== null) {
-            partes.push('<span class="text-muted">Exame</span> ' + nota(n.exame));
+        var precisa = '';
+        if (n.exame_necessario !== null && !(n.exame === null && n.reprovado)) {
+            precisa = ' <span class="text-muted">(' + (n.exame_necessario > 10 ? 'não alcança'
+                : (n.exame === null ? 'precisa ' : 'precisava ') + numeroNota(n.exame_necessario)) + ')</span>';
+        }
+        if (n.exame !== null || precisa) {
+            partes.push('<span class="text-muted">Exame</span> ' + (n.exame !== null ? nota(n.exame) : '–') + precisa);
         }
         if (!partes.length && n.media_final === null) return '';
 
@@ -100,7 +100,7 @@
                 + ' houve reprovação; o aluno ficou retido pelas reprovações nas outras.">Retido pelas outras disciplinas</span>';
         } else if (n.situacao && !/^MATRICULADO$/i.test(n.situacao)) {
             final += ' <span class="badge ' + (n.reprovado ? 'text-bg-danger' : 'text-bg-success') + '">'
-                + escapar(situacaoLegivel(n.situacao)) + '</span>';
+                + escapar(n.situacao_legivel) + '</span>';
         }
         return '<div class="freq-notas small d-flex flex-wrap align-items-center column-gap-3 row-gap-1 mt-1">'
             + partes.map(function (p) { return '<span class="text-nowrap">' + p + '</span>'; }).join('')

@@ -9,6 +9,8 @@
 class NotaDisciplina {
     public const MEDIA_APROVACAO = 7;
     public const MEDIA_APROVACAO_EXAME = 5;
+    /** Com mais reprovações que isso no ano, o aluno repete o ano inteiro. */
+    public const MAXIMO_REPROVACOES = 2;
 
     private $conn;
 
@@ -72,6 +74,8 @@ class NotaDisciplina {
     /**
      * Resumo de uma linha de getPorAluno() para exibição.
      * media_trimestres usa os trimestres já lançados (trimestres_completos indica se são os três).
+     * exame_necessario: menor nota no exame para passar, quando a média dos trimestres ficou abaixo de 7
+     * (acima de 10 quando não dá mais para passar).
      * aprovado: true/false pela regra de média (ou reprovação no SIGAA); null enquanto não dá para saber.
      * @return array{trimestres: array, exame: ?float, media_trimestres: ?float, trimestres_completos: bool, media_final: ?float, situacao: ?string, reprovado: bool, retido: bool, aprovado: ?bool}
      */
@@ -105,10 +109,14 @@ class NotaDisciplina {
         return [
             'trimestres' => $trimestres,
             'exame' => $exame,
+            'exame_necessario' => $completos && $media_trimestres < self::MEDIA_APROVACAO
+                ? self::exameNecessario($media_trimestres)
+                : null,
             'media_trimestres' => $media_trimestres,
             'trimestres_completos' => $completos,
             'media_final' => $media_final,
             'situacao' => $linha['situacao'] ?? null,
+            'situacao_legivel' => self::situacaoLegivel($linha['situacao'] ?? ''),
             'reprovado' => $reprovado,
             'retido' => self::retidoNaSerie($linha['situacao'] ?? ''),
             'aprovado' => $aprovado,
@@ -126,6 +134,27 @@ class NotaDisciplina {
     /** Reprovação na própria disciplina (por nota, por faltas ou ambos). */
     public static function reprovadoNaDisciplina($situacao) {
         return stripos((string) $situacao, 'REPROVADO') !== false && !self::retidoNaSerie($situacao);
+    }
+
+    /**
+     * Menor nota de exame (múltipla de 0,1) com que 60% da média dos trimestres + 40% do exame,
+     * arredondado a uma casa como no SIGAA, chega a MEDIA_APROVACAO_EXAME.
+     * Em décimos: 6 × média + 4 × exame ≥ 100 × (5 − 0,05).
+     */
+    public static function exameNecessario($media_trimestres) {
+        $media_decimos = (int) round($media_trimestres * 10);
+        $minimo_centesimos = self::MEDIA_APROVACAO_EXAME * 100 - 5;
+        $exame_decimos = (int) ceil(($minimo_centesimos - 6 * $media_decimos) / 4);
+        return max(0, $exame_decimos) / 10;
+    }
+
+    /** Situação do SIGAA em caixa de frase; "Aprovado por nota" (aprovado no exame) vira só "Aprovado". */
+    public static function situacaoLegivel($situacao) {
+        $texto = mb_strtolower(trim((string) $situacao), 'UTF-8');
+        if ($texto === 'aprovado por nota') {
+            $texto = 'aprovado';
+        }
+        return $texto === '' ? '' : mb_strtoupper(mb_substr($texto, 0, 1, 'UTF-8'), 'UTF-8') . mb_substr($texto, 1, null, 'UTF-8');
     }
 
     /** 7 → "7,0"; 5.77 → "5,77". */
