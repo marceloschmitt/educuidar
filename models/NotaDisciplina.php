@@ -1,11 +1,14 @@
 <?php
 /**
  * Notas por aluno e disciplina do integrado importadas do SIGAA (tabela notas_disciplina).
- * Cada trimestre vale a maior nota entre a do trimestre e a da recuperação; com exame, a média
- * final é 60% da média dos trimestres e 40% do exame. A média final vem pronta do SIGAA.
+ * Cada trimestre vale a maior nota entre a do trimestre e a da recuperação. Sem exame, passa com média
+ * dos trimestres a partir de MEDIA_APROVACAO; com exame, a média final é 60% da média dos trimestres
+ * (arredondada a uma casa, como no SIGAA) e 40% do exame, e passa a partir de MEDIA_APROVACAO_EXAME.
+ * A média final vem pronta do SIGAA.
  */
 class NotaDisciplina {
     public const MEDIA_APROVACAO = 7;
+    public const MEDIA_APROVACAO_EXAME = 5;
 
     private $conn;
 
@@ -68,7 +71,9 @@ class NotaDisciplina {
 
     /**
      * Resumo de uma linha de getPorAluno() para exibição.
-     * @return array{trimestres: array, exame: ?float, media_trimestres: ?float, media_final: ?float, situacao: ?string}
+     * media_trimestres usa os trimestres já lançados (trimestres_completos indica se são os três).
+     * aprovado: true/false pela regra de média (ou reprovação no SIGAA); null enquanto não dá para saber.
+     * @return array{trimestres: array, exame: ?float, media_trimestres: ?float, trimestres_completos: bool, media_final: ?float, situacao: ?string, reprovado: bool, retido: bool, aprovado: ?bool}
      */
     public static function resumo(array $linha) {
         $trimestres = [];
@@ -82,13 +87,45 @@ class NotaDisciplina {
                 $notas_trimestres[] = $vale;
             }
         }
+        $exame = self::numero($linha['exame'] ?? null);
+        $media_final = self::numero($linha['media_final'] ?? null);
+        $completos = count($notas_trimestres) === 3;
+        $media_trimestres = $notas_trimestres ? round(array_sum($notas_trimestres) / count($notas_trimestres), 1) : null;
+        $reprovado = self::reprovadoNaDisciplina($linha['situacao'] ?? '');
+
+        $aprovado = null;
+        if ($reprovado) {
+            $aprovado = false;
+        } elseif ($exame !== null && $media_final !== null) {
+            $aprovado = $media_final >= self::MEDIA_APROVACAO_EXAME;
+        } elseif ($completos) {
+            $aprovado = $media_trimestres >= self::MEDIA_APROVACAO;
+        }
+
         return [
             'trimestres' => $trimestres,
-            'exame' => self::numero($linha['exame'] ?? null),
-            'media_trimestres' => count($notas_trimestres) === 3 ? round(array_sum($notas_trimestres) / 3, 2) : null,
-            'media_final' => self::numero($linha['media_final'] ?? null),
+            'exame' => $exame,
+            'media_trimestres' => $media_trimestres,
+            'trimestres_completos' => $completos,
+            'media_final' => $media_final,
             'situacao' => $linha['situacao'] ?? null,
+            'reprovado' => $reprovado,
+            'retido' => self::retidoNaSerie($linha['situacao'] ?? ''),
+            'aprovado' => $aprovado,
         ];
+    }
+
+    /**
+     * "Reprovado em todo período letivo": o SIGAA marca assim as disciplinas em que o aluno não reprovou
+     * quando ele fica retido na série pelas reprovações (por nota ou faltas) nas outras.
+     */
+    public static function retidoNaSerie($situacao) {
+        return (bool) preg_match('/TODO PER[IÍ]ODO/iu', (string) $situacao);
+    }
+
+    /** Reprovação na própria disciplina (por nota, por faltas ou ambos). */
+    public static function reprovadoNaDisciplina($situacao) {
+        return stripos((string) $situacao, 'REPROVADO') !== false && !self::retidoNaSerie($situacao);
     }
 
     /** 7 → "7,0"; 5.77 → "5,77". */

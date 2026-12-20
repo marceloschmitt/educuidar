@@ -41,8 +41,18 @@
         return Number(valor).toLocaleString('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 2 });
     }
 
-    function nota(valor, media) {
-        return '<span class="fw-bold' + (valor < media ? ' text-danger' : '') + '">' + numeroNota(valor) + '</span>';
+    function nota(valor, classe, title) {
+        return '<span class="fw-bold' + (classe ? ' ' + classe : '') + '"' + (title ? ' title="' + escapar(title) + '"' : '') + '>'
+            + numeroNota(valor) + '</span>';
+    }
+
+    /** Trimestre abaixo da média em âmbar: sozinho não reprova, mas puxa a média para baixo. */
+    function notaTrimestre(valor, media) {
+        return nota(valor, valor < media ? 'text-warning-emphasis' : '');
+    }
+
+    function classeResultado(aprovado) {
+        return aprovado === null ? '' : (aprovado ? 'text-success' : 'text-danger');
     }
 
     function notaDescartada(valor) {
@@ -61,29 +71,35 @@
             var rotulo = '<span class="text-muted">' + (i + 1) + 'º tri</span> ';
             var rec = ' <span class="text-muted">rec.</span> ';
             if (t.recuperacao === null) {
-                partes.push(rotulo + nota(t.nota, media));
+                partes.push(rotulo + notaTrimestre(t.nota, media));
             } else if (t.nota === null || t.recuperacao > t.nota) {
-                partes.push(rotulo + notaDescartada(t.nota) + rec + nota(t.recuperacao, media));
+                partes.push(rotulo + notaDescartada(t.nota) + rec + notaTrimestre(t.recuperacao, media));
             } else {
-                partes.push(rotulo + nota(t.nota, media) + rec + notaDescartada(t.recuperacao));
+                partes.push(rotulo + notaTrimestre(t.nota, media) + rec + notaDescartada(t.recuperacao));
             }
         });
+        if (n.media_trimestres !== null) {
+            var mediaTri = n.trimestres_completos
+                ? nota(n.media_trimestres, n.media_trimestres >= media ? 'text-success' : 'text-danger',
+                    n.media_trimestres >= media ? 'Aprovado sem exame' : 'Abaixo de ' + media + ': exame final')
+                : nota(n.media_trimestres, 'text-muted', 'Parcial: faltam trimestres');
+            partes.push('<span class="text-muted">Média tri</span> ' + mediaTri);
+        }
         if (n.exame !== null) {
-            if (n.media_trimestres !== null) {
-                partes.push('<span class="text-muted">Média tri</span> ' + nota(n.media_trimestres, media));
-            }
-            partes.push('<span class="text-muted">Exame</span> ' + nota(n.exame, media));
+            partes.push('<span class="text-muted">Exame</span> ' + nota(n.exame));
         }
         if (!partes.length && n.media_final === null) return '';
 
-        var reprovado = /REPROVADO/i.test(n.situacao || '');
         var final = '';
         if (n.media_final !== null) {
             final = '<span class="text-nowrap"><span class="text-muted">Média final</span> '
-                + '<span class="fw-bold' + (reprovado ? ' text-danger' : '') + '">' + numeroNota(n.media_final) + '</span></span>';
+                + nota(n.media_final, classeResultado(n.aprovado)) + '</span>';
         }
-        if (n.situacao && !/^MATRICULADO$/i.test(n.situacao)) {
-            final += ' <span class="badge ' + (reprovado ? 'text-bg-danger' : 'text-bg-success') + '">'
+        if (n.retido) {
+            final += ' <span class="badge text-bg-warning" title="No SIGAA: Reprovado em todo período letivo. Nesta disciplina não'
+                + ' houve reprovação; o aluno ficou retido pelas reprovações nas outras.">Retido pelas outras disciplinas</span>';
+        } else if (n.situacao && !/^MATRICULADO$/i.test(n.situacao)) {
+            final += ' <span class="badge ' + (n.reprovado ? 'text-bg-danger' : 'text-bg-success') + '">'
                 + escapar(situacaoLegivel(n.situacao)) + '</span>';
         }
         return '<div class="freq-notas small d-flex flex-wrap align-items-center column-gap-3 row-gap-1 mt-1">'
@@ -156,8 +172,10 @@
                     + (dados.atualizado_em ? ' (atualizado em ' + dados.atualizado_em + ')' : '')
                     + '. Em vermelho, acima de ' + dados.limite_faltas + '% de faltas (frequência abaixo de '
                     + (100 - dados.limite_faltas) + '%).'
-                    + (temNotas ? ' Notas por trimestre: com recuperação vale a maior nota; com exame, a média final é 60% da'
-                        + ' média dos trimestres e 40% do exame. Notas abaixo de ' + dados.media_aprovacao + ' em vermelho.' : '');
+                    + (temNotas ? ' Notas: com recuperação vale a maior nota do trimestre. Passa sem exame com média dos'
+                        + ' trimestres a partir de ' + dados.media_aprovacao + '; com exame, a média final (60% da média dos'
+                        + ' trimestres e 40% do exame) aprova a partir de ' + dados.media_aprovacao_exame + '. Trimestres abaixo de '
+                        + dados.media_aprovacao + ' em âmbar; aprovado em verde e reprovado ou exame em vermelho.' : '');
                 conteudo.innerHTML = montar(dados);
             })
             .catch(function () {

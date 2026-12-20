@@ -71,11 +71,14 @@ foreach ($alunos as $a) {
     });
 
     $nome = trim((string) ($a['nome_social'] ?? '')) !== '' ? $a['nome_social'] : $a['nome'];
+    $notas_resumo = array_filter(array_column($disciplinas, 'notas'));
     $grupos[$chave]['alunos'][] = [
         'nome' => $nome,
         'matricula' => $a['numero_matricula'] ?? '',
         'turma' => $agrupar === 'curso' ? (int) $a['ano_curso'] . 'º ano' : null,
         'geral' => FrequenciaDisciplina::resumoGeral(array_values($freq_aluno)),
+        'reprovacoes' => count(array_filter(array_column($notas_resumo, 'reprovado'))),
+        'retido' => in_array(true, array_column($notas_resumo, 'retido'), true),
         'disciplinas' => $disciplinas,
     ];
 }
@@ -87,6 +90,7 @@ foreach ($grupos as &$grupo) {
 unset($grupo);
 
 $media = NotaDisciplina::MEDIA_APROVACAO;
+$media_exame = NotaDisciplina::MEDIA_APROVACAO_EXAME;
 $limite_faltas = FrequenciaDisciplina::LIMITE_FALTAS;
 
 /** Minúsculas e sem acento, para "Ágata" ficar entre "Adriana" e "Bruno". */
@@ -98,26 +102,51 @@ function boletimChaveOrdem($texto) {
     return $texto;
 }
 
-function boletimNota($valor, $media, $title = '') {
+function boletimNota($valor, $classe = '', $title = '', $peso = 'fw-semibold') {
     if ($valor === null) {
         return '<span class="text-muted">—</span>';
     }
-    return '<span class="fw-semibold' . ($valor < $media ? ' text-danger' : '') . '"'
+    return '<span class="' . trim($peso . ' ' . $classe) . '"'
         . ($title !== '' ? ' title="' . htmlspecialchars($title) . '"' : '') . '>'
         . NotaDisciplina::formatar($valor) . '</span>';
 }
 
-/** Mostra a nota que vale no trimestre; "R" quando a recuperação foi maior. */
+/** Verde se passou, vermelho se não; sem cor enquanto não dá para saber. */
+function boletimClasseResultado($aprovado) {
+    return $aprovado === null ? '' : ($aprovado ? 'text-success' : 'text-danger');
+}
+
+/**
+ * Nota que vale no trimestre; "R" quando a recuperação foi maior. Abaixo da média fica em âmbar:
+ * sozinha não reprova, mas puxa a média dos trimestres para baixo.
+ */
 function boletimTrimestre(array $t, $media) {
+    $vale = $t['nota'] === null ? $t['recuperacao'] : ($t['recuperacao'] === null ? $t['nota'] : max($t['nota'], $t['recuperacao']));
+    $classe = $vale !== null && $vale < $media ? 'text-warning-emphasis' : '';
     if ($t['recuperacao'] === null) {
-        return boletimNota($t['nota'], $media);
+        return boletimNota($vale, $classe);
     }
     $title = 'Nota ' . ($t['nota'] === null ? '—' : NotaDisciplina::formatar($t['nota']))
         . ' · recuperação ' . NotaDisciplina::formatar($t['recuperacao']);
-    if ($t['nota'] === null || $t['recuperacao'] > $t['nota']) {
-        return boletimNota($t['recuperacao'], $media, $title) . '<sup class="text-muted">R</sup>';
+    return boletimNota($vale, $classe, $title) . ($vale === $t['recuperacao'] && $vale !== $t['nota'] ? '<sup class="text-muted">R</sup>' : '');
+}
+
+function boletimMediaTrimestres(array $n, $media) {
+    if ($n['media_trimestres'] === null) {
+        return '<span class="text-muted">—</span>';
     }
-    return boletimNota($t['nota'], $media, $title);
+    if (!$n['trimestres_completos']) {
+        $lancados = count(array_filter($n['trimestres'], function ($t) {
+            return $t['nota'] !== null || $t['recuperacao'] !== null;
+        }));
+        return boletimNota($n['media_trimestres'], 'text-muted', 'Parcial: ' . $lancados . ' de 3 trimestres');
+    }
+    $passou = $n['media_trimestres'] >= $media;
+    return boletimNota(
+        $n['media_trimestres'],
+        $passou ? 'text-success' : 'text-danger',
+        $passou ? 'Aprovado sem exame' : 'Abaixo de ' . $media . ': exame final'
+    );
 }
 
 $page_title = 'Boletim';
@@ -174,8 +203,14 @@ require __DIR__ . '/includes/header.php';
         <p class="small text-muted mb-0 mt-2">
             Notas e frequência segundo o SIGAA<?php echo $atualizado_em ? ' (atualizado em ' . date('d/m/Y', strtotime($atualizado_em)) . ')' : ''; ?>.
             Em cada trimestre vale a maior nota entre a do trimestre e a da recuperação (<sup>R</sup> quando a recuperação
-            foi maior; passe o mouse para ver as duas). Com exame, a média final é 60% da média dos trimestres e 40% do exame.
-            Em vermelho, notas abaixo de <?php echo $media; ?> e faltas acima de <?php echo $limite_faltas; ?>%.
+            foi maior; passe o mouse para ver as duas).
+            Passa sem exame com média dos trimestres a partir de <?php echo $media; ?>; abaixo disso vai para o exame, e a média
+            final passa a ser 60% da média dos trimestres e 40% do exame, aprovando a partir de <?php echo $media_exame; ?>.
+            Cores: <span class="text-warning-emphasis fw-semibold">trimestre abaixo de <?php echo $media; ?></span>,
+            <span class="text-success fw-semibold">aprovado</span>, <span class="text-danger fw-semibold">reprovado ou exame</span>,
+            faltas acima de <?php echo $limite_faltas; ?>% em vermelho. Média dos trimestres em cinza enquanto faltar trimestre.
+            Quem fica retido na série tem as demais disciplinas marcadas pelo SIGAA como "Reprovado em todo período letivo";
+            aqui elas aparecem como "Retido pelas outras disciplinas".
         </p>
     </div>
 </div>
@@ -207,6 +242,14 @@ require __DIR__ . '/includes/header.php';
                 <?php if ($aluno['matricula'] !== ''): ?>
                 <span class="small text-muted">· matrícula <?php echo htmlspecialchars($aluno['matricula']); ?></span>
                 <?php endif; ?>
+                <?php if ($aluno['retido']): ?>
+                <span class="badge text-bg-danger ms-1">Retido na série</span>
+                <?php endif; ?>
+                <?php if ($aluno['reprovacoes']): ?>
+                <span class="small text-danger ms-1">
+                    reprovado em <?php echo $aluno['reprovacoes'] === 1 ? '1 disciplina' : $aluno['reprovacoes'] . ' disciplinas'; ?>
+                </span>
+                <?php endif; ?>
             </span>
             <?php if ($aluno['geral']): ?>
             <span class="small">Frequência geral
@@ -227,6 +270,7 @@ require __DIR__ . '/includes/header.php';
                         <th class="text-center">1º tri</th>
                         <th class="text-center">2º tri</th>
                         <th class="text-center">3º tri</th>
+                        <th class="text-center">Média tri</th>
                         <th class="text-center">Exame</th>
                         <th class="text-center">Média final</th>
                         <th class="text-end">Faltas</th>
@@ -238,20 +282,18 @@ require __DIR__ . '/includes/header.php';
                     <?php
                     $n = $d['notas'];
                     $f = $d['frequencia'];
-                    $reprovado = $n && preg_match('/REPROVADO/i', (string) $n['situacao']);
+                    $reprovado = $n && $n['reprovado'];
+                    $retido = $n && $n['retido'];
                     ?>
                     <tr>
                         <td class="ps-3"><?php echo htmlspecialchars($d['nome']); ?></td>
                         <?php for ($i = 0; $i < 3; $i++): ?>
                         <td class="text-center text-nowrap"><?php echo $n ? boletimTrimestre($n['trimestres'][$i], $media) : '<span class="text-muted">—</span>'; ?></td>
                         <?php endfor; ?>
-                        <td class="text-center"><?php echo boletimNota($n['exame'] ?? null, $media); ?></td>
+                        <td class="text-center text-nowrap"><?php echo $n ? boletimMediaTrimestres($n, $media) : '<span class="text-muted">—</span>'; ?></td>
+                        <td class="text-center"><?php echo boletimNota($n['exame'] ?? null); ?></td>
                         <td class="text-center">
-                            <?php if ($n && $n['media_final'] !== null): ?>
-                            <span class="fw-bold<?php echo $reprovado ? ' text-danger' : ''; ?>"><?php echo NotaDisciplina::formatar($n['media_final']); ?></span>
-                            <?php else: ?>
-                            <span class="text-muted">—</span>
-                            <?php endif; ?>
+                            <?php echo boletimNota($n['media_final'] ?? null, boletimClasseResultado($n['aprovado'] ?? null), '', 'fw-bold'); ?>
                         </td>
                         <td class="text-end text-nowrap">
                             <?php if ($f): ?>
@@ -263,13 +305,19 @@ require __DIR__ . '/includes/header.php';
                             <span class="text-muted">—</span>
                             <?php endif; ?>
                         </td>
-                        <td class="pe-3 small<?php echo $reprovado ? ' text-danger' : ''; ?>">
+                        <td class="pe-3 small <?php echo $reprovado ? 'text-danger' : (preg_match('/^APROVADO/i', (string) ($n['situacao'] ?? '')) ? 'text-success' : ''); ?>">
                             <?php
                             $situacao = mb_strtolower((string) ($n['situacao'] ?? ''), 'UTF-8');
+                            if ($retido): ?>
+                            <span class="text-warning-emphasis"
+                                  title="No SIGAA: Reprovado em todo período letivo. Nesta disciplina não houve reprovação; o aluno ficou retido pelas reprovações nas outras.">
+                                Retido pelas outras disciplinas
+                            </span>
+                            <?php else:
                             echo $situacao !== '' && $situacao !== 'matriculado'
                                 ? htmlspecialchars(mb_strtoupper(mb_substr($situacao, 0, 1, 'UTF-8'), 'UTF-8') . mb_substr($situacao, 1, null, 'UTF-8'))
                                 : '<span class="text-muted">—</span>';
-                            ?>
+                            endif; ?>
                         </td>
                     </tr>
                     <?php endforeach; ?>
