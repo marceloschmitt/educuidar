@@ -111,9 +111,10 @@ $totais_por_tipo = $stats_todos_tipos->totaisPorTipo();
 $freq_disciplinas = $stats_todos_tipos->faltasPorDisciplina();
 
 $meses_nomes = ['Jan', 'Fev', 'Mar', 'Abr', 'Mai', 'Jun', 'Jul', 'Ago', 'Set', 'Out', 'Nov', 'Dez'];
-$ano_atual_real = (int) date('Y');
-$ultimo_mes = $ano_corrente === $ano_atual_real ? (int) date('n') : 12;
-$labels_meses = array_slice($meses_nomes, 0, $ultimo_mes);
+// Sempre o ano marcado como corrente nas Configurações — inteiro, mesmo depois
+// que o calendário civil já virou. Não corta pelo mês atual.
+$ultimo_mes = 12;
+$labels_meses = $meses_nomes;
 
 // Paleta categórica: a mesma cor identifica a turma em todos os gráficos.
 $paleta = [
