@@ -82,8 +82,8 @@
         }
         var precisa = '';
         if (n.exame_necessario !== null) {
-            precisa = ' <span class="text-muted">(' + (n.exame_necessario > 10 ? 'não alcança'
-                : (n.resultado === 'exame' ? 'precisa ' : 'precisava ') + numeroNota(n.exame_necessario)) + ')</span>';
+            precisa = ' <span class="text-muted" title="' + (n.resultado === 'exame' ? 'Precisa' : 'Precisava') + ' tirar '
+                + numeroNota(n.exame_necessario) + ' no exame para passar">(' + numeroNota(n.exame_necessario) + ')</span>';
         }
         if (n.exame !== null || precisa) {
             partes.push('<span class="text-muted">Exame</span> ' + (n.exame !== null ? nota(n.exame) : '–') + precisa);

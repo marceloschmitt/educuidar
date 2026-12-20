@@ -140,11 +140,10 @@ function boletimExame(array $n) {
     if ($n['exame_necessario'] === null) {
         return $html;
     }
-    $verbo = $n['resultado'] === 'exame' ? 'precisa' : 'precisava';
-    $texto = $n['exame_necessario'] > 10
-        ? 'não alcança'
-        : $verbo . ' ' . NotaDisciplina::formatar($n['exame_necessario']);
-    return $html . ' <span class="small text-muted">(' . $texto . ')</span>';
+    $title = ($n['resultado'] === 'exame' ? 'Precisa tirar ' : 'Precisava tirar ')
+        . NotaDisciplina::formatar($n['exame_necessario']) . ' no exame para passar';
+    return $html . ' <span class="small text-muted" title="' . htmlspecialchars($title) . '">('
+        . NotaDisciplina::formatar($n['exame_necessario']) . ')</span>';
 }
 
 function boletimMediaTrimestres(array $n, $media) {
@@ -221,10 +220,10 @@ require __DIR__ . '/includes/header.php';
             foi maior; passe o mouse para ver as duas).
             Passa sem exame com média dos trimestres a partir de <?php echo $media; ?>; abaixo disso vai para o exame, e a média
             final passa a ser 60% da média dos trimestres e 40% do exame, aprovando a partir de <?php echo $media_exame; ?>
-            (entre parênteses, ao lado do exame, a nota que o aluno precisava tirar).
+            (entre parênteses, ao lado do exame, a nota que o aluno precisava ou precisa tirar).
             Cores: <span class="text-warning-emphasis fw-semibold">trimestre abaixo de <?php echo $media; ?></span>,
             <span class="text-success fw-semibold">aprovado</span>, <span class="text-danger fw-semibold">reprovado ou exame</span>,
-            faltas acima de <?php echo $limite_faltas; ?>% em vermelho. Média dos trimestres em cinza enquanto faltar trimestre.
+            frequência abaixo de <?php echo 100 - $limite_faltas; ?>% em vermelho. Média dos trimestres em cinza enquanto faltar trimestre.
             A situação de cada disciplina sai das notas; a falta conta só na frequência geral: abaixo de
             <?php echo 100 - $limite_faltas; ?>% ao fim do ano, o aluno é reprovado por falta (aparece ao lado do nome).
             <span class="boletim-repete-ano-legenda">Fundo vermelho</span>: reprovado por falta ou em mais de
@@ -282,6 +281,7 @@ require __DIR__ . '/includes/header.php';
                 <strong class="<?php echo $aluno['geral']['frequencia'] < 100 - $limite_faltas ? 'text-danger' : ''; ?>">
                     <?php echo number_format($aluno['geral']['frequencia'], 1, ',', ''); ?>%
                 </strong>
+                <span class="text-muted" title="<?php echo $aluno['geral']['faltas']; ?> faltas em <?php echo $aluno['geral']['aulas']; ?> períodos">(<?php echo $aluno['geral']['faltas']; ?>/<?php echo $aluno['geral']['aulas']; ?>)</span>
             </span>
             <?php endif; ?>
         </div>
@@ -299,7 +299,7 @@ require __DIR__ . '/includes/header.php';
                         <th class="text-center">Média tri</th>
                         <th class="text-center">Exame</th>
                         <th class="text-center">Média final</th>
-                        <th class="text-end">Faltas</th>
+                        <th class="text-end">Frequência</th>
                         <th class="pe-3">Situação</th>
                     </tr>
                 </thead>
@@ -321,11 +321,15 @@ require __DIR__ . '/includes/header.php';
                             <?php echo boletimNota($n['media_final'] ?? null, boletimClasseResultado($n['aprovado'] ?? null), '', 'fw-bold'); ?>
                         </td>
                         <td class="text-end text-nowrap">
-                            <?php if ($f): ?>
-                            <span class="<?php echo (float) $f['percentual'] > $limite_faltas ? 'text-danger fw-semibold' : ''; ?>">
-                                <?php echo number_format((float) $f['percentual'], 1, ',', ''); ?>%
+                            <?php if ($f):
+                            $frequencia = $f['percentual_frequencia'] !== null ? (float) $f['percentual_frequencia'] : 100 - (float) $f['percentual'];
+                            ?>
+                            <span class="<?php echo $frequencia < 100 - $limite_faltas ? 'text-danger fw-semibold' : ''; ?>">
+                                <?php echo number_format($frequencia, 1, ',', ''); ?>%
                             </span>
-                            <span class="small text-muted">(<?php echo (int) $f['faltas']; ?>/<?php echo (int) $f['aulas']; ?>)</span>
+                            <span class="small text-muted" title="<?php echo (int) $f['faltas']; ?> faltas em <?php echo (int) $f['aulas']; ?> períodos">
+                                (<?php echo (int) $f['faltas']; ?>/<?php echo (int) $f['aulas']; ?>)
+                            </span>
                             <?php else: ?>
                             <span class="text-muted">—</span>
                             <?php endif; ?>
