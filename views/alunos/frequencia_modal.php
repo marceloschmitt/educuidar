@@ -166,6 +166,12 @@
         var requisicao = ++requisicaoAtual;
 
         document.getElementById('freqAlunoNome').textContent = aluno.nome_social || aluno.nome || '';
+        if (bootstrap.Tooltip) {
+            conteudo.querySelectorAll('.freq-dica').forEach(function (el) {
+                var dica = bootstrap.Tooltip.getInstance(el);
+                if (dica) dica.dispose();
+            });
+        }
         info.textContent = '';
         conteudo.innerHTML = '<p class="text-muted text-center my-4">Carregando...</p>';
         bootstrap.Modal.getOrCreateInstance(modalEl).show();
@@ -193,6 +199,12 @@
                         + ' trimestres e 40% do exame) aprova a partir de ' + dados.media_aprovacao_exame + '. Trimestres abaixo de '
                         + dados.media_aprovacao + ' em âmbar; aprovado em verde e reprovado ou exame em vermelho.' : '');
                 conteudo.innerHTML = montar(dados);
+                if (bootstrap.Tooltip) {
+                    conteudo.querySelectorAll('[title]').forEach(function (el) {
+                        el.classList.add('freq-dica');
+                        bootstrap.Tooltip.getOrCreateInstance(el, { container: 'body', delay: { show: 80, hide: 50 } });
+                    });
+                }
             })
             .catch(function () {
                 if (requisicao !== requisicaoAtual) return;

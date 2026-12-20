@@ -376,6 +376,14 @@ require __DIR__ . '/includes/header.php';
     turma.addEventListener('change', function () { form.submit(); });
     document.getElementById('agrupar').addEventListener('change', function () { form.submit(); });
 
+    document.addEventListener('DOMContentLoaded', function () {
+        if (typeof bootstrap === 'undefined' || !bootstrap.Tooltip) return;
+        document.querySelectorAll('.boletim-grupo [title]').forEach(function (el) {
+            el.classList.add('boletim-dica');
+            bootstrap.Tooltip.getOrCreateInstance(el, { container: 'body', delay: { show: 80, hide: 50 } });
+        });
+    });
+
     var busca = document.getElementById('boletimBusca');
     busca.addEventListener('input', function () {
         var termo = busca.value.trim().toLowerCase();

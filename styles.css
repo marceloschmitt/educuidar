@@ -506,6 +506,19 @@ body {
     min-width: 200px;
 }
 
+.boletim-dica,
+.freq-dica {
+    cursor: help;
+    text-decoration: underline dotted;
+    text-underline-offset: 3px;
+}
+
+@media print {
+    .boletim-dica {
+        text-decoration: none;
+    }
+}
+
 .boletim-repete-ano {
     background-color: #fbe4e4;
     border-color: #e8a5a5;
