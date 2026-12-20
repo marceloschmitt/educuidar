@@ -1,10 +1,10 @@
-<!-- Modal: frequência por disciplina do aluno (dados do SIGAA) -->
+<!-- Modal: frequência e notas por disciplina do aluno (dados do SIGAA) -->
 <div class="modal fade" id="modalFrequenciaAluno" tabindex="-1" aria-labelledby="modalFrequenciaAlunoLabel" aria-hidden="true">
     <div class="modal-dialog modal-dialog-scrollable modal-lg">
         <div class="modal-content">
             <div class="modal-header">
                 <h5 class="modal-title" id="modalFrequenciaAlunoLabel">
-                    <i class="bi bi-calendar-check"></i> Frequência — <span id="freqAlunoNome"></span>
+                    <i class="bi bi-calendar-check"></i> Frequência e notas — <span id="freqAlunoNome"></span>
                 </h5>
                 <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Fechar"></button>
             </div>
@@ -37,6 +37,61 @@
         return n.toLocaleString('pt-BR') + ' ' + (n === 1 ? singular : pluralTexto);
     }
 
+    function numeroNota(valor) {
+        return Number(valor).toLocaleString('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 2 });
+    }
+
+    function nota(valor, media) {
+        return '<span class="fw-bold' + (valor < media ? ' text-danger' : '') + '">' + numeroNota(valor) + '</span>';
+    }
+
+    function notaDescartada(valor) {
+        return '<span class="text-muted text-decoration-line-through">' + (valor === null ? '–' : numeroNota(valor)) + '</span>';
+    }
+
+    function situacaoLegivel(situacao) {
+        var texto = String(situacao || '').toLowerCase();
+        return texto.charAt(0).toUpperCase() + texto.slice(1);
+    }
+
+    function montarNotas(n, media) {
+        var partes = [];
+        n.trimestres.forEach(function (t, i) {
+            if (t.nota === null && t.recuperacao === null) return;
+            var rotulo = '<span class="text-muted">' + (i + 1) + 'º tri</span> ';
+            var rec = ' <span class="text-muted">rec.</span> ';
+            if (t.recuperacao === null) {
+                partes.push(rotulo + nota(t.nota, media));
+            } else if (t.nota === null || t.recuperacao > t.nota) {
+                partes.push(rotulo + notaDescartada(t.nota) + rec + nota(t.recuperacao, media));
+            } else {
+                partes.push(rotulo + nota(t.nota, media) + rec + notaDescartada(t.recuperacao));
+            }
+        });
+        if (n.exame !== null) {
+            if (n.media_trimestres !== null) {
+                partes.push('<span class="text-muted">Média tri</span> ' + nota(n.media_trimestres, media));
+            }
+            partes.push('<span class="text-muted">Exame</span> ' + nota(n.exame, media));
+        }
+        if (!partes.length && n.media_final === null) return '';
+
+        var reprovado = /REPROVADO/i.test(n.situacao || '');
+        var final = '';
+        if (n.media_final !== null) {
+            final = '<span class="text-nowrap"><span class="text-muted">Média final</span> '
+                + '<span class="fw-bold' + (reprovado ? ' text-danger' : '') + '">' + numeroNota(n.media_final) + '</span></span>';
+        }
+        if (n.situacao && !/^MATRICULADO$/i.test(n.situacao)) {
+            final += ' <span class="badge ' + (reprovado ? 'text-bg-danger' : 'text-bg-success') + '">'
+                + escapar(situacaoLegivel(n.situacao)) + '</span>';
+        }
+        return '<div class="freq-notas small d-flex flex-wrap align-items-center column-gap-3 row-gap-1 mt-1">'
+            + partes.map(function (p) { return '<span class="text-nowrap">' + p + '</span>'; }).join('')
+            + (final ? '<span class="ms-auto">' + final + '</span>' : '')
+            + '</div>';
+    }
+
     function montar(dados) {
         var limite = dados.limite_faltas;
         var html = '';
@@ -50,6 +105,12 @@
                 + plural(dados.geral.aulas, 'período', 'períodos') + ', somando todas as disciplinas</div></div>';
         }
         dados.disciplinas.forEach(function (d) {
+            var notasHtml = d.notas ? montarNotas(d.notas, dados.media_aprovacao) : '';
+            if (d.aulas === null) {
+                html += '<div class="freq-linha"><span class="fw-semibold">' + escapar(d.nome) + '</span>'
+                    + '<div class="small text-muted">Sem controle de frequência no SIGAA</div>' + notasHtml + '</div>';
+                return;
+            }
             var critico = d.percentual > limite;
             var cor = critico ? 'var(--bs-danger)' : 'var(--bs-success)';
             html += '<div class="freq-linha">'
@@ -59,7 +120,8 @@
                 + '<div class="progress my-1" style="height: 6px;"><div class="progress-bar" style="width: '
                 + Math.min(100, d.percentual) + '%; background-color: ' + cor + ';"></div></div>'
                 + '<div class="small text-muted">' + plural(d.faltas, 'falta', 'faltas') + ' em '
-                + plural(d.aulas, 'período', 'períodos') + ' · frequência ' + decimal(d.frequencia) + '</div></div>';
+                + plural(d.aulas, 'período', 'períodos') + ' · frequência ' + decimal(d.frequencia) + '</div>'
+                + notasHtml + '</div>';
         });
         return html;
     }
@@ -85,14 +147,17 @@
                     return;
                 }
                 if (!dados.disciplinas.length) {
-                    conteudo.innerHTML = '<p class="text-muted text-center my-4">Nenhuma frequência do SIGAA para este aluno em '
+                    conteudo.innerHTML = '<p class="text-muted text-center my-4">Nenhuma frequência ou nota do SIGAA para este aluno em '
                         + dados.ano + '.</p>';
                     return;
                 }
+                var temNotas = dados.disciplinas.some(function (d) { return d.notas; });
                 info.textContent = 'Percentual de faltas em cada disciplina em ' + dados.ano + ', segundo o SIGAA'
                     + (dados.atualizado_em ? ' (atualizado em ' + dados.atualizado_em + ')' : '')
                     + '. Em vermelho, acima de ' + dados.limite_faltas + '% de faltas (frequência abaixo de '
-                    + (100 - dados.limite_faltas) + '%).';
+                    + (100 - dados.limite_faltas) + '%).'
+                    + (temNotas ? ' Notas por trimestre: com recuperação vale a maior nota; com exame, a média final é 60% da'
+                        + ' média dos trimestres e 40% do exame. Notas abaixo de ' + dados.media_aprovacao + ' em vermelho.' : '');
                 conteudo.innerHTML = montar(dados);
             })
             .catch(function () {

@@ -11,6 +11,7 @@ ARQUIVO_CONFIG_PHP = ROOT / "config" / "config.php"
 
 JSON_RESPOSTA_ALUNOS = DIR_PYTHON / "resposta_alunos.json"
 JSON_LISTA_FALTAS = DIR_PYTHON / "lista_faltas.json"
+JSON_RESPOSTA_DESEMPENHO = DIR_PYTHON / "resposta_desempenho.json"
 
 
 def garantir_diretorios() -> None:

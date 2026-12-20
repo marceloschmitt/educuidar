@@ -1,6 +1,6 @@
 <?php
 /**
- * API: frequência por disciplina de um aluno no ano corrente (dados do SIGAA).
+ * API: frequência e notas por disciplina de um aluno no ano corrente (dados do SIGAA).
  * GET id = aluno_id
  */
 
@@ -36,6 +36,7 @@ if (!usuarioPodeAcessarAluno($user, $db, $aluno_id)) {
 
 $ano = (int) (new Configuracao($db))->getAnoCorrente();
 $linhas = (new FrequenciaDisciplina($db))->getPorAluno($aluno_id, $ano);
+$notas = (new NotaDisciplina($db))->getPorAluno($aluno_id, $ano);
 
 $atualizado_em = null;
 $disciplinas = [];
@@ -44,18 +45,30 @@ foreach ($linhas as $f) {
         $atualizado_em = $f['atualizado_em'];
     }
     $percentual = (float) $f['percentual'];
+    $nota = $notas[$f['cod_disciplina']] ?? null;
+    unset($notas[$f['cod_disciplina']]);
     $disciplinas[] = [
         'nome' => FrequenciaDisciplina::nomeLegivel($f['disciplina_nome']),
         'aulas' => (int) $f['aulas'],
         'faltas' => (int) $f['faltas'],
         'percentual' => $percentual,
         'frequencia' => $f['percentual_frequencia'] !== null ? (float) $f['percentual_frequencia'] : round(100 - $percentual, 1),
+        'notas' => $nota ? NotaDisciplina::resumo($nota) : null,
+    ];
+}
+// Disciplinas com nota e sem controle de frequência no SIGAA.
+foreach ($notas as $nota) {
+    $disciplinas[] = [
+        'nome' => FrequenciaDisciplina::nomeLegivel($nota['disciplina_nome']),
+        'aulas' => null,
+        'notas' => NotaDisciplina::resumo($nota),
     ];
 }
 
 echo json_encode([
     'ano' => $ano,
     'limite_faltas' => FrequenciaDisciplina::LIMITE_FALTAS,
+    'media_aprovacao' => NotaDisciplina::MEDIA_APROVACAO,
     'atualizado_em' => $atualizado_em ? date('d/m/Y', strtotime($atualizado_em)) : null,
     'geral' => FrequenciaDisciplina::resumoGeral($linhas),
     'disciplinas' => $disciplinas,

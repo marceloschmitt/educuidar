@@ -211,7 +211,7 @@ window.ALUNOS_FILTROS = {
     </button>
     <?php if (empty($is_desistentes_page)): ?>
     <button class="dropdown-item btn-view-frequencia" type="button">
-        <i class="bi bi-calendar-check text-success"></i> Ver Frequência
+        <i class="bi bi-calendar-check text-success"></i> Ver Frequência e Notas
     </button>
     <?php endif; ?>
     <a class="dropdown-item" href="#" id="contextMenuVerEventos">

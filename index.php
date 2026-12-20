@@ -572,7 +572,7 @@ $altura_barras_turma = max(120, count($series_turma) * 30 + 30) + $altura_legend
         <i class="bi bi-file-text text-info"></i> Ver Ficha
     </button>
     <button class="dropdown-item" type="button" data-acao="frequencia">
-        <i class="bi bi-calendar-check text-success"></i> Ver Frequência
+        <i class="bi bi-calendar-check text-success"></i> Ver Frequência e Notas
     </button>
 </div>
 

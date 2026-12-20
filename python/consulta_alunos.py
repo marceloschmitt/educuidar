@@ -287,6 +287,11 @@ def main() -> int:
         help="Não extrai/insere faltas automáticas após a consulta",
     )
     parser.add_argument(
+        "--sem-notas",
+        action="store_true",
+        help="Não consulta nem grava as notas (endpoint desempenho) após a coleta",
+    )
+    parser.add_argument(
         "--sem-emails",
         action="store_true",
         help="Não envia e-mails de eventos aos responsáveis após a coleta",
@@ -484,6 +489,21 @@ def main() -> int:
             )
         except Exception as error:
             log(f"Aviso: falha ao gravar frequência por disciplina: {error}", erro=True)
+
+    if not args.sem_notas:
+        log()
+        log("Gravando notas por disciplina (desempenho)...")
+        try:
+            from notas_disciplinas import gravar_notas
+
+            resumo_notas = gravar_notas(env=_ENV, token=API_TOKEN)
+            log(
+                f"Notas por disciplina ({resumo_notas['periodo']}): {resumo_notas['alunos']} aluno(s), "
+                f"{resumo_notas['disciplinas']} disciplina(s), "
+                f"{resumo_notas['removidas']} removida(s)"
+            )
+        except Exception as error:
+            log(f"Aviso: falha ao gravar notas por disciplina: {error}", erro=True)
 
     if not args.sem_emails:
         log()
