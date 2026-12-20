@@ -161,7 +161,7 @@ require __DIR__ . '/includes/header.php';
         </button>
     </div>
     <div class="card-body">
-        <form method="GET" class="row g-2 align-items-end">
+        <form method="GET" class="row g-2 align-items-end" id="boletimFiltros">
             <div class="col-md-4">
                 <label for="curso_id" class="form-label small mb-1">Curso</label>
                 <select class="form-select form-select-sm" id="curso_id" name="curso_id">
@@ -190,12 +190,11 @@ require __DIR__ . '/includes/header.php';
                     <option value="curso" <?php echo $agrupar === 'curso' ? 'selected' : ''; ?>>Curso</option>
                 </select>
             </div>
-            <div class="col-md-2 d-flex gap-2">
-                <button type="submit" class="btn btn-primary btn-sm flex-fill">Filtrar</button>
-                <?php if ($filtro_curso || $filtro_turma || $agrupar !== 'turma'): ?>
-                <a href="boletim.php" class="btn btn-outline-secondary btn-sm">Limpar</a>
-                <?php endif; ?>
+            <?php if ($filtro_curso || $filtro_turma || $agrupar !== 'turma'): ?>
+            <div class="col-md-2">
+                <a href="boletim.php" class="btn btn-outline-secondary btn-sm w-100">Limpar</a>
             </div>
+            <?php endif; ?>
         </form>
         <div class="mt-3">
             <input type="search" class="form-control form-control-sm" id="boletimBusca" placeholder="Buscar aluno pelo nome">
@@ -342,8 +341,15 @@ require __DIR__ . '/includes/header.php';
             if (!visivel && opcao.selected) turma.value = '';
         });
     }
-    curso.addEventListener('change', filtrarTurmas);
     filtrarTurmas();
+
+    var form = document.getElementById('boletimFiltros');
+    curso.addEventListener('change', function () {
+        filtrarTurmas();
+        form.submit();
+    });
+    turma.addEventListener('change', function () { form.submit(); });
+    document.getElementById('agrupar').addEventListener('change', function () { form.submit(); });
 
     var busca = document.getElementById('boletimBusca');
     busca.addEventListener('input', function () {
