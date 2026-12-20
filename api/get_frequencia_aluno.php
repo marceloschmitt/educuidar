@@ -65,12 +65,22 @@ foreach ($notas as $nota) {
     ];
 }
 
+$geral = FrequenciaDisciplina::resumoGeral($linhas);
+$situacao_aluno = NotaDisciplina::situacaoAluno(array_column($disciplinas, 'notas'), $geral);
+foreach ($disciplinas as &$d) {
+    if ($d['notas']) {
+        $d['notas']['situacao_texto'] = NotaDisciplina::situacaoDisciplina($d['notas'], $situacao_aluno['repete_ano']);
+    }
+}
+unset($d);
+
 echo json_encode([
     'ano' => $ano,
     'limite_faltas' => FrequenciaDisciplina::LIMITE_FALTAS,
     'media_aprovacao' => NotaDisciplina::MEDIA_APROVACAO,
     'media_aprovacao_exame' => NotaDisciplina::MEDIA_APROVACAO_EXAME,
     'atualizado_em' => $atualizado_em ? date('d/m/Y', strtotime($atualizado_em)) : null,
-    'geral' => FrequenciaDisciplina::resumoGeral($linhas),
+    'geral' => $geral,
+    'situacao_aluno' => $situacao_aluno,
     'disciplinas' => $disciplinas,
 ], JSON_UNESCAPED_UNICODE);

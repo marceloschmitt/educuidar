@@ -71,18 +71,14 @@ foreach ($alunos as $a) {
     });
 
     $nome = trim((string) ($a['nome_social'] ?? '')) !== '' ? $a['nome_social'] : $a['nome'];
-    $notas_resumo = array_filter(array_column($disciplinas, 'notas'));
-    $reprovacoes = count(array_filter(array_column($notas_resumo, 'reprovado')));
+    $geral = FrequenciaDisciplina::resumoGeral(array_values($freq_aluno));
     $grupos[$chave]['alunos'][] = [
         'nome' => $nome,
         'matricula' => $a['numero_matricula'] ?? '',
         'turma' => $agrupar === 'curso' ? (int) $a['ano_curso'] . 'º ano' : null,
-        'geral' => FrequenciaDisciplina::resumoGeral(array_values($freq_aluno)),
-        'reprovacoes' => $reprovacoes,
-        'repete_ano' => $reprovacoes > NotaDisciplina::MAXIMO_REPROVACOES
-            || in_array(true, array_column($notas_resumo, 'retido'), true),
+        'geral' => $geral,
         'disciplinas' => $disciplinas,
-    ];
+    ] + NotaDisciplina::situacaoAluno(array_column($disciplinas, 'notas'), $geral);
 }
 foreach ($grupos as &$grupo) {
     usort($grupo['alunos'], function ($x, $y) {
@@ -118,6 +114,11 @@ function boletimClasseResultado($aprovado) {
     return $aprovado === null ? '' : ($aprovado ? 'text-success' : 'text-danger');
 }
 
+function boletimClasseSituacao($situacao) {
+    $classes = ['Aprovado' => 'text-success', 'Reprovado' => 'text-danger', 'Retido' => 'text-warning-emphasis', 'Exame' => 'text-danger'];
+    return $classes[$situacao] ?? '';
+}
+
 /**
  * Nota que vale no trimestre; "R" quando a recuperação foi maior. Abaixo da média fica em âmbar:
  * sozinha não reprova, mas puxa a média dos trimestres para baixo.
@@ -136,10 +137,10 @@ function boletimTrimestre(array $t, $media) {
 /** Nota do exame e, entre parênteses, quanto precisava (ou ainda precisa) tirar para passar. */
 function boletimExame(array $n) {
     $html = boletimNota($n['exame']);
-    if ($n['exame_necessario'] === null || ($n['exame'] === null && $n['reprovado'])) {
+    if ($n['exame_necessario'] === null) {
         return $html;
     }
-    $verbo = $n['exame'] === null ? 'precisa' : 'precisava';
+    $verbo = $n['resultado'] === 'exame' ? 'precisa' : 'precisava';
     $texto = $n['exame_necessario'] > 10
         ? 'não alcança'
         : $verbo . ' ' . NotaDisciplina::formatar($n['exame_necessario']);
@@ -224,9 +225,11 @@ require __DIR__ . '/includes/header.php';
             Cores: <span class="text-warning-emphasis fw-semibold">trimestre abaixo de <?php echo $media; ?></span>,
             <span class="text-success fw-semibold">aprovado</span>, <span class="text-danger fw-semibold">reprovado ou exame</span>,
             faltas acima de <?php echo $limite_faltas; ?>% em vermelho. Média dos trimestres em cinza enquanto faltar trimestre.
-            <span class="boletim-repete-ano-legenda">Fundo vermelho</span>: reprovado em mais de
-            <?php echo NotaDisciplina::MAXIMO_REPROVACOES; ?> disciplinas, repete o ano inteiro. Nesse caso o SIGAA marca as demais
-            disciplinas como "Reprovado em todo período letivo"; aqui elas aparecem como "Retido".
+            A situação de cada disciplina sai das notas; a falta conta só na frequência geral: abaixo de
+            <?php echo 100 - $limite_faltas; ?>% ao fim do ano, o aluno é reprovado por falta (aparece ao lado do nome).
+            <span class="boletim-repete-ano-legenda">Fundo vermelho</span>: reprovado por falta ou em mais de
+            <?php echo NotaDisciplina::MAXIMO_REPROVACOES; ?> disciplinas, repete o ano inteiro; as disciplinas em que
+            passou aparecem como "Retido".
         </p>
     </div>
 </div>
@@ -262,6 +265,11 @@ require __DIR__ . '/includes/header.php';
                 <?php endif; ?>
                 <?php if ($aluno['repete_ano']): ?>
                 <span class="badge text-bg-danger ms-1">Repete o ano</span>
+                <?php endif; ?>
+                <?php if ($aluno['reprovado_falta']): ?>
+                <span class="badge text-bg-danger ms-1">Reprovado por falta</span>
+                <?php elseif ($aluno['frequencia_baixa']): ?>
+                <span class="badge text-bg-warning ms-1" title="Abaixo de <?php echo 100 - $limite_faltas; ?>% reprova por falta ao fim do ano">Frequência abaixo de <?php echo 100 - $limite_faltas; ?>%</span>
                 <?php endif; ?>
                 <?php if ($aluno['reprovacoes']): ?>
                 <span class="small text-danger ms-1">
@@ -300,8 +308,7 @@ require __DIR__ . '/includes/header.php';
                     <?php
                     $n = $d['notas'];
                     $f = $d['frequencia'];
-                    $reprovado = $n && $n['reprovado'];
-                    $retido = $n && $n['retido'];
+                    $situacao = $n ? NotaDisciplina::situacaoDisciplina($n, $aluno['repete_ano']) : '';
                     ?>
                     <tr>
                         <td class="ps-3"><?php echo htmlspecialchars($d['nome']); ?></td>
@@ -323,19 +330,14 @@ require __DIR__ . '/includes/header.php';
                             <span class="text-muted">—</span>
                             <?php endif; ?>
                         </td>
-                        <td class="pe-3 small <?php echo $reprovado ? 'text-danger' : (preg_match('/^APROVADO/i', (string) ($n['situacao'] ?? '')) ? 'text-success' : ''); ?>">
-                            <?php
-                            $situacao = mb_strtolower((string) ($n['situacao'] ?? ''), 'UTF-8');
-                            if ($retido): ?>
-                            <span class="text-warning-emphasis"
-                                  title="No SIGAA: Reprovado em todo período letivo. Nesta disciplina não houve reprovação; o aluno ficou retido pelas reprovações nas outras.">
-                                Retido
-                            </span>
-                            <?php else:
-                            echo $situacao !== '' && $situacao !== 'matriculado'
-                                ? htmlspecialchars($n['situacao_legivel'])
-                                : '<span class="text-muted">—</span>';
-                            endif; ?>
+                        <td class="pe-3 small <?php echo boletimClasseSituacao($situacao); ?>">
+                            <?php if ($situacao === 'Retido'): ?>
+                            <span title="Passou nesta disciplina, mas repete o ano<?php echo $aluno['reprovado_falta'] ? ' por falta' : ' pelas reprovações nas outras'; ?>.">Retido</span>
+                            <?php elseif ($situacao === 'Exame'): ?>
+                            <span title="Aguardando o exame final">Exame</span>
+                            <?php else: ?>
+                            <?php echo $situacao !== '' ? $situacao : '<span class="text-muted">—</span>'; ?>
+                            <?php endif; ?>
                         </td>
                     </tr>
                     <?php endforeach; ?>

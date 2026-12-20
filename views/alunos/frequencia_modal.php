@@ -81,9 +81,9 @@
             partes.push('<span class="text-muted">Média tri</span> ' + mediaTri);
         }
         var precisa = '';
-        if (n.exame_necessario !== null && !(n.exame === null && n.reprovado)) {
+        if (n.exame_necessario !== null) {
             precisa = ' <span class="text-muted">(' + (n.exame_necessario > 10 ? 'não alcança'
-                : (n.exame === null ? 'precisa ' : 'precisava ') + numeroNota(n.exame_necessario)) + ')</span>';
+                : (n.resultado === 'exame' ? 'precisa ' : 'precisava ') + numeroNota(n.exame_necessario)) + ')</span>';
         }
         if (n.exame !== null || precisa) {
             partes.push('<span class="text-muted">Exame</span> ' + (n.exame !== null ? nota(n.exame) : '–') + precisa);
@@ -95,12 +95,16 @@
             final = '<span class="text-nowrap"><span class="text-muted">Média final</span> '
                 + nota(n.media_final, classeResultado(n.aprovado)) + '</span>';
         }
-        if (n.retido) {
-            final += ' <span class="badge text-bg-warning" title="No SIGAA: Reprovado em todo período letivo. Nesta disciplina não'
-                + ' houve reprovação; o aluno ficou retido pelas reprovações nas outras.">Retido</span>';
-        } else if (n.situacao && !/^MATRICULADO$/i.test(n.situacao)) {
-            final += ' <span class="badge ' + (n.reprovado ? 'text-bg-danger' : 'text-bg-success') + '">'
-                + escapar(n.situacao_legivel) + '</span>';
+        var badges = {
+            Aprovado: ['text-bg-success', ''],
+            Reprovado: ['text-bg-danger', ''],
+            Retido: ['text-bg-warning', 'Passou nesta disciplina, mas repete o ano'],
+            Exame: ['text-bg-danger', 'Aguardando o exame final']
+        };
+        var badge = badges[n.situacao_texto];
+        if (badge) {
+            final += ' <span class="badge ' + badge[0] + '"' + (badge[1] ? ' title="' + badge[1] + '"' : '') + '>'
+                + escapar(n.situacao_texto) + '</span>';
         }
         return '<div class="freq-notas small d-flex flex-wrap align-items-center column-gap-3 row-gap-1 mt-1">'
             + partes.map(function (p) { return '<span class="text-nowrap">' + p + '</span>'; }).join('')
@@ -111,14 +115,26 @@
     function montar(dados) {
         var limite = dados.limite_faltas;
         var html = '';
+        var sa = dados.situacao_aluno || {};
+        var situacaoGeral = '';
+        if (sa.reprovado_falta) {
+            situacaoGeral = ' <span class="badge text-bg-danger">Reprovado por falta</span>';
+        } else if (sa.frequencia_baixa) {
+            situacaoGeral = ' <span class="badge text-bg-warning">Abaixo de ' + (100 - limite) + '%</span>';
+        }
+        if (sa.repete_ano) {
+            situacaoGeral += ' <span class="badge text-bg-danger">Repete o ano</span>';
+        }
         if (dados.geral) {
             var critica = dados.geral.frequencia < 100 - limite;
             html += '<div class="freq-linha freq-geral">'
                 + '<div class="d-flex justify-content-between align-items-baseline gap-2">'
-                + '<span class="fw-bold">Frequência geral</span>'
+                + '<span class="fw-bold">Frequência geral' + situacaoGeral + '</span>'
                 + '<span class="fs-5 fw-bold' + (critica ? ' text-danger' : '') + '">' + decimal(dados.geral.frequencia) + '</span></div>'
                 + '<div class="small text-muted">' + plural(dados.geral.faltas, 'falta', 'faltas') + ' em '
                 + plural(dados.geral.aulas, 'período', 'períodos') + ', somando todas as disciplinas</div></div>';
+        } else if (situacaoGeral) {
+            html += '<div class="freq-linha freq-geral">' + situacaoGeral + '</div>';
         }
         dados.disciplinas.forEach(function (d) {
             var notasHtml = d.notas ? montarNotas(d.notas, dados.media_aprovacao) : '';
@@ -171,7 +187,7 @@
                 info.textContent = 'Percentual de faltas em cada disciplina em ' + dados.ano + ', segundo o SIGAA'
                     + (dados.atualizado_em ? ' (atualizado em ' + dados.atualizado_em + ')' : '')
                     + '. Em vermelho, acima de ' + dados.limite_faltas + '% de faltas (frequência abaixo de '
-                    + (100 - dados.limite_faltas) + '%).'
+                    + (100 - dados.limite_faltas) + '%). Reprovação por falta só pela frequência geral, ao fim do ano.'
                     + (temNotas ? ' Notas: com recuperação vale a maior nota do trimestre. Passa sem exame com média dos'
                         + ' trimestres a partir de ' + dados.media_aprovacao + '; com exame, a média final (60% da média dos'
                         + ' trimestres e 40% do exame) aprova a partir de ' + dados.media_aprovacao_exame + '. Trimestres abaixo de '

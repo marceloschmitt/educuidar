@@ -76,8 +76,10 @@ class NotaDisciplina {
      * media_trimestres usa os trimestres já lançados (trimestres_completos indica se são os três).
      * exame_necessario: menor nota no exame para passar, quando a média dos trimestres ficou abaixo de 7
      * (acima de 10 quando não dá mais para passar).
-     * aprovado: true/false pela regra de média (ou reprovação no SIGAA); null enquanto não dá para saber.
-     * @return array{trimestres: array, exame: ?float, media_trimestres: ?float, trimestres_completos: bool, media_final: ?float, situacao: ?string, reprovado: bool, retido: bool, aprovado: ?bool}
+     * resultado vem só das notas, sem a situação do SIGAA: no integrado a reprovação por falta é pela
+     * frequência geral (situacaoAluno), não por disciplina. 'aprovado', 'reprovado', 'exame' (aguardando
+     * o exame) ou null enquanto faltam trimestres. Sem exame com a disciplina já fechada no SIGAA, reprovado.
+     * @return array{trimestres: array, exame: ?float, exame_necessario: ?float, media_trimestres: ?float, trimestres_completos: bool, media_final: ?float, situacao: ?string, resultado: ?string, reprovado: bool, aprovado: ?bool}
      */
     public static function resumo(array $linha) {
         $trimestres = [];
@@ -95,15 +97,18 @@ class NotaDisciplina {
         $media_final = self::numero($linha['media_final'] ?? null);
         $completos = count($notas_trimestres) === 3;
         $media_trimestres = $notas_trimestres ? round(array_sum($notas_trimestres) / count($notas_trimestres), 1) : null;
-        $reprovado = self::reprovadoNaDisciplina($linha['situacao'] ?? '');
+        $situacao = strtoupper(trim((string) ($linha['situacao'] ?? '')));
+        $fechada = $situacao !== '' && $situacao !== 'MATRICULADO';
 
-        $aprovado = null;
-        if ($reprovado) {
-            $aprovado = false;
-        } elseif ($exame !== null && $media_final !== null) {
-            $aprovado = $media_final >= self::MEDIA_APROVACAO_EXAME;
+        $resultado = null;
+        if ($exame !== null && $media_final !== null) {
+            $resultado = $media_final >= self::MEDIA_APROVACAO_EXAME ? 'aprovado' : 'reprovado';
         } elseif ($completos) {
-            $aprovado = $media_trimestres >= self::MEDIA_APROVACAO;
+            if ($media_trimestres >= self::MEDIA_APROVACAO) {
+                $resultado = 'aprovado';
+            } else {
+                $resultado = $fechada ? 'reprovado' : 'exame';
+            }
         }
 
         return [
@@ -116,24 +121,51 @@ class NotaDisciplina {
             'trimestres_completos' => $completos,
             'media_final' => $media_final,
             'situacao' => $linha['situacao'] ?? null,
-            'situacao_legivel' => self::situacaoLegivel($linha['situacao'] ?? ''),
-            'reprovado' => $reprovado,
-            'retido' => self::retidoNaSerie($linha['situacao'] ?? ''),
-            'aprovado' => $aprovado,
+            'resultado' => $resultado,
+            'reprovado' => $resultado === 'reprovado',
+            'aprovado' => $resultado === 'aprovado' ? true : ($resultado === 'reprovado' ? false : null),
         ];
     }
 
     /**
-     * "Reprovado em todo período letivo": o SIGAA marca assim as disciplinas em que o aluno não reprovou
-     * quando ele fica retido na série pelas reprovações (por nota ou faltas) nas outras.
+     * Situação do aluno no ano a partir dos resumos das disciplinas e da frequência geral
+     * (FrequenciaDisciplina::resumoGeral). Reprova por falta com frequência geral abaixo de
+     * 100 − LIMITE_FALTAS, mas só depois de lançados todos os trimestres; antes disso é frequencia_baixa.
+     * Repete o ano com reprovação por falta ou mais de MAXIMO_REPROVACOES disciplinas reprovadas.
+     * @return array{reprovacoes: int, frequencia_baixa: bool, reprovado_falta: bool, repete_ano: bool}
      */
-    public static function retidoNaSerie($situacao) {
-        return (bool) preg_match('/TODO PER[IÍ]ODO/iu', (string) $situacao);
+    public static function situacaoAluno(array $resumos, $geral) {
+        $resumos = array_filter($resumos);
+        $reprovacoes = count(array_filter(array_column($resumos, 'reprovado')));
+        $com_notas = array_filter($resumos, function ($r) {
+            return $r['media_trimestres'] !== null;
+        });
+        $ano_fechado = $com_notas && !in_array(false, array_column($com_notas, 'trimestres_completos'), true);
+        $frequencia_baixa = $geral !== null && $geral['frequencia'] < 100 - FrequenciaDisciplina::LIMITE_FALTAS;
+        $reprovado_falta = $frequencia_baixa && $ano_fechado;
+        return [
+            'reprovacoes' => $reprovacoes,
+            'frequencia_baixa' => $frequencia_baixa && !$ano_fechado,
+            'reprovado_falta' => $reprovado_falta,
+            'repete_ano' => $reprovado_falta || $reprovacoes > self::MAXIMO_REPROVACOES,
+        ];
     }
 
-    /** Reprovação na própria disciplina (por nota, por faltas ou ambos). */
-    public static function reprovadoNaDisciplina($situacao) {
-        return stripos((string) $situacao, 'REPROVADO') !== false && !self::retidoNaSerie($situacao);
+    /**
+     * Texto da situação na disciplina: Aprovado, Reprovado, Exame ou Retido (passou na disciplina,
+     * mas repete o ano). Vazio enquanto faltam trimestres.
+     */
+    public static function situacaoDisciplina($resumo, $repete_ano) {
+        switch ($resumo['resultado'] ?? null) {
+            case 'aprovado':
+                return $repete_ano ? 'Retido' : 'Aprovado';
+            case 'reprovado':
+                return 'Reprovado';
+            case 'exame':
+                return 'Exame';
+            default:
+                return '';
+        }
     }
 
     /**
@@ -146,15 +178,6 @@ class NotaDisciplina {
         $minimo_centesimos = self::MEDIA_APROVACAO_EXAME * 100 - 5;
         $exame_decimos = (int) ceil(($minimo_centesimos - 6 * $media_decimos) / 4);
         return max(0, $exame_decimos) / 10;
-    }
-
-    /** Situação do SIGAA em caixa de frase; "Aprovado por nota" (aprovado no exame) vira só "Aprovado". */
-    public static function situacaoLegivel($situacao) {
-        $texto = mb_strtolower(trim((string) $situacao), 'UTF-8');
-        if ($texto === 'aprovado por nota') {
-            $texto = 'aprovado';
-        }
-        return $texto === '' ? '' : mb_strtoupper(mb_substr($texto, 0, 1, 'UTF-8'), 'UTF-8') . mb_substr($texto, 1, null, 'UTF-8');
     }
 
     /** 7 → "7,0"; 5.77 → "5,77". */
