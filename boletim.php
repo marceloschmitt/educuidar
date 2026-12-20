@@ -226,7 +226,7 @@ require __DIR__ . '/includes/header.php';
             faltas acima de <?php echo $limite_faltas; ?>% em vermelho. Média dos trimestres em cinza enquanto faltar trimestre.
             <span class="boletim-repete-ano-legenda">Fundo vermelho</span>: reprovado em mais de
             <?php echo NotaDisciplina::MAXIMO_REPROVACOES; ?> disciplinas, repete o ano inteiro. Nesse caso o SIGAA marca as demais
-            disciplinas como "Reprovado em todo período letivo"; aqui elas aparecem como "Retido pelas outras disciplinas".
+            disciplinas como "Reprovado em todo período letivo"; aqui elas aparecem como "Retido".
         </p>
     </div>
 </div>
@@ -329,7 +329,7 @@ require __DIR__ . '/includes/header.php';
                             if ($retido): ?>
                             <span class="text-warning-emphasis"
                                   title="No SIGAA: Reprovado em todo período letivo. Nesta disciplina não houve reprovação; o aluno ficou retido pelas reprovações nas outras.">
-                                Retido pelas outras disciplinas
+                                Retido
                             </span>
                             <?php else:
                             echo $situacao !== '' && $situacao !== 'matriculado'

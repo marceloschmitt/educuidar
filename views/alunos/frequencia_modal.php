@@ -97,7 +97,7 @@
         }
         if (n.retido) {
             final += ' <span class="badge text-bg-warning" title="No SIGAA: Reprovado em todo período letivo. Nesta disciplina não'
-                + ' houve reprovação; o aluno ficou retido pelas reprovações nas outras.">Retido pelas outras disciplinas</span>';
+                + ' houve reprovação; o aluno ficou retido pelas reprovações nas outras.">Retido</span>';
         } else if (n.situacao && !/^MATRICULADO$/i.test(n.situacao)) {
             final += ' <span class="badge ' + (n.reprovado ? 'text-bg-danger' : 'text-bg-success') + '">'
                 + escapar(n.situacao_legivel) + '</span>';
