@@ -104,6 +104,11 @@ $can_view_alunos = $is_admin || $is_nivel0 || $is_nivel1 || $is_nivel2
         </a>
     </li>
     <li class="nav-item">
+        <a class="nav-link <?php echo $current_page === 'boletim.php' ? 'active' : ''; ?>" href="boletim.php">
+            <i class="bi bi-journal-text"></i> Boletim
+        </a>
+    </li>
+    <li class="nav-item">
         <a class="nav-link <?php echo $current_page === 'alunos_maiores.php' ? 'active' : ''; ?>" href="alunos_maiores.php">
             <i class="bi bi-person-check"></i> Alunos maiores de idade
         </a>

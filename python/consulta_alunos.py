@@ -464,6 +464,12 @@ def main() -> int:
             log(f"Eventos removidos (sumiram no SIGAA): {resumo.get('removidos', 0)}")
             log(f"Pulados (duplicado): {resumo['pulados_duplicado']}")
             log(f"Pulados (sem aluno): {resumo['pulados_sem_aluno']}")
+            if resumo.get("sem_disciplinas"):
+                log(
+                    f"Aviso: {resumo['sem_disciplinas']} aluno(s) com resposta sem disciplinas; "
+                    "faltas automáticas deles mantidas como estavam.",
+                    erro=True,
+                )
             if resumo.get("erros"):
                 log(f"Erros ao inserir: {resumo['erros']}", erro=True)
             if resumo.get("lista_arquivo"):
@@ -487,6 +493,12 @@ def main() -> int:
                 f"{resumo_freq['removidas']} removida(s), "
                 f"{resumo_freq['corrigidas']} com aulas igualadas à turma"
             )
+            if resumo_freq["sem_disciplinas"]:
+                log(
+                    f"Aviso: {resumo_freq['sem_disciplinas']} aluno(s) com resposta sem disciplinas; "
+                    "frequência deles mantida como estava.",
+                    erro=True,
+                )
         except Exception as error:
             log(f"Aviso: falha ao gravar frequência por disciplina: {error}", erro=True)
 
@@ -502,6 +514,12 @@ def main() -> int:
                 f"{resumo_notas['disciplinas']} disciplina(s), "
                 f"{resumo_notas['removidas']} removida(s)"
             )
+            if resumo_notas["sem_disciplinas"]:
+                log(
+                    f"Aviso: {resumo_notas['sem_disciplinas']} aluno(s) sem disciplinas no desempenho; "
+                    "notas deles mantidas como estavam.",
+                    erro=True,
+                )
         except Exception as error:
             log(f"Aviso: falha ao gravar notas por disciplina: {error}", erro=True)
 

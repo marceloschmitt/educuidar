@@ -141,6 +141,7 @@ def gravar_notas(
         "disciplinas": 0,
         "removidas": 0,
         "fora_do_educuidar": 0,
+        "sem_disciplinas": 0,
         "dry_run": dry_run,
     }
 
@@ -171,6 +172,10 @@ def gravar_notas(
                 aluno = alunos_cpf.get(login)
                 if not aluno:
                     resumo["fora_do_educuidar"] += 1
+                    continue
+                # Resposta sem disciplinas é tratada como falha: mantém o que já está gravado.
+                if not disciplinas:
+                    resumo["sem_disciplinas"] += 1
                     continue
                 aluno_id = int(aluno["id"])
                 resumo["alunos"] += 1
@@ -250,7 +255,8 @@ def main() -> int:
     print(
         f"{prefixo}Notas por disciplina ({resumo['periodo']}): {resumo['alunos']} aluno(s), "
         f"{resumo['disciplinas']} disciplina(s) gravada(s), {resumo['removidas']} removida(s), "
-        f"{resumo['fora_do_educuidar']} aluno(s) do SIGAA sem cadastro ativo no EduCuidar."
+        f"{resumo['fora_do_educuidar']} aluno(s) do SIGAA sem cadastro ativo no EduCuidar, "
+        f"{resumo['sem_disciplinas']} sem disciplinas na resposta (mantidos como estavam)."
     )
     return 0
 

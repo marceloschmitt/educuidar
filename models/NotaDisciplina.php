@@ -41,6 +41,32 @@ class NotaDisciplina {
     }
 
     /**
+     * Notas de vários alunos no ano, numa única consulta.
+     * @return array aluno_id => (cod_disciplina => linha)
+     */
+    public function getPorAlunos(array $aluno_ids, $ano) {
+        $aluno_ids = array_values(array_unique(array_filter(array_map('intval', $aluno_ids))));
+        if (empty($aluno_ids)) {
+            return [];
+        }
+        $query = "SELECT nd.*
+                  FROM notas_disciplina nd
+                  WHERE nd.ano = ?
+                    AND nd.aluno_id IN (" . implode(',', array_fill(0, count($aluno_ids), '?')) . ")";
+        try {
+            $stmt = $this->conn->prepare($query);
+            $stmt->execute(array_merge([(int) $ano], $aluno_ids));
+            $por_aluno = [];
+            foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $linha) {
+                $por_aluno[(int) $linha['aluno_id']][$linha['cod_disciplina']] = $linha;
+            }
+            return $por_aluno;
+        } catch (PDOException $e) {
+            return [];
+        }
+    }
+
+    /**
      * Resumo de uma linha de getPorAluno() para exibição.
      * @return array{trimestres: array, exame: ?float, media_trimestres: ?float, media_final: ?float, situacao: ?string}
      */
@@ -63,6 +89,12 @@ class NotaDisciplina {
             'media_final' => self::numero($linha['media_final'] ?? null),
             'situacao' => $linha['situacao'] ?? null,
         ];
+    }
+
+    /** 7 → "7,0"; 5.77 → "5,77". */
+    public static function formatar($valor) {
+        $texto = number_format((float) $valor, 2, ',', '');
+        return substr($texto, -1) === '0' ? substr($texto, 0, -1) : $texto;
     }
 
     private static function numero($valor) {

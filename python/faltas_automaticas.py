@@ -405,14 +405,33 @@ def resolver_aluno_id(
     return int(row["id"]) if row else None
 
 
+def resposta_tem_disciplinas(item: dict[str, Any]) -> bool:
+    """Resposta 200 com ao menos uma disciplina na frequência.
+
+    O SIGAA às vezes responde 200 sem as disciplinas; tratar isso como "sem
+    faltas" apagaria os dados do aluno, então a resposta conta como falha.
+    """
+    if item.get("status") != 200 or not isinstance(item.get("dados"), dict):
+        return False
+    for perfil in item["dados"].values():
+        if not isinstance(perfil, dict):
+            continue
+        for curso in perfil.get("cursos", []) or []:
+            frequencias = curso.get("frequencias") if isinstance(curso, dict) else None
+            if isinstance(frequencias, dict) and isinstance(frequencias.get("disciplinas"), dict) \
+                    and frequencias["disciplinas"]:
+                return True
+    return False
+
+
 def alunos_consultados_ok(
     respostas: list[dict[str, Any]],
     alunos_cpf: dict[str, dict[str, Any]],
 ) -> set[int]:
-    """Alunos com consulta SIGAA bem-sucedida (status 200) e vínculo no BD."""
+    """Alunos com consulta SIGAA bem-sucedida (status 200 e com disciplinas) e vínculo no BD."""
     ids: set[int] = set()
     for item in respostas:
-        if item.get("status") != 200:
+        if not resposta_tem_disciplinas(item):
             continue
         aluno_id = resolver_aluno_id(item, alunos_cpf)
         if aluno_id:
@@ -508,6 +527,7 @@ def importar_faltas(
         "alunos_afetados": [],
         "dry_run": dry_run,
         "reconciliado": False,
+        "sem_disciplinas": 0,
         "silencioso": False,
         "tipo_evento_id": None,
     }
@@ -578,6 +598,10 @@ def importar_faltas(
         # 2) Remover automáticas do período que sumiram no SIGAA
         if reconciliar and respostas_brutas is not None:
             consultados = alunos_consultados_ok(respostas_brutas, alunos_cpf)
+            resumo["sem_disciplinas"] = sum(
+                1 for item in respostas_brutas
+                if item.get("status") == 200 and not resposta_tem_disciplinas(item)
+            )
             data_ini, data_fim = obter_periodo_frequencia_iso(conn)
             if not data_ini or not data_fim:
                 # Fallback: extremos das faltas lidas (ou só hoje)

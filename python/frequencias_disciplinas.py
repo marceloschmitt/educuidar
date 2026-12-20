@@ -172,6 +172,7 @@ def gravar_frequencias(
         "corrigidas": 0,
         "sem_aluno": 0,
         "desistentes": 0,
+        "sem_disciplinas": 0,
         "dry_run": dry_run,
     }
 
@@ -196,6 +197,10 @@ def gravar_frequencias(
                     continue
                 if aluno_id not in alunos_ativos:
                     resumo["desistentes"] += 1
+                    continue
+                # Resposta sem disciplinas é tratada como falha: mantém o que já está gravado.
+                if not entrada["disciplinas"]:
+                    resumo["sem_disciplinas"] += 1
                     continue
                 resumo["alunos"] += 1
                 codigos = list(entrada["disciplinas"].keys())
@@ -272,7 +277,8 @@ def main() -> int:
         f"{prefixo}Frequência por disciplina: {resumo['alunos']} aluno(s), "
         f"{resumo['disciplinas']} disciplina(s) gravada(s), {resumo['removidas']} removida(s), "
         f"{resumo['corrigidas']} com aulas igualadas à turma, "
-        f"{resumo['sem_aluno']} sem vínculo no banco, {resumo['desistentes']} desistente(s) ignorado(s)."
+        f"{resumo['sem_aluno']} sem vínculo no banco, {resumo['desistentes']} desistente(s) ignorado(s), "
+        f"{resumo['sem_disciplinas']} sem disciplinas na resposta (mantidos como estavam)."
     )
     return 0
 

@@ -80,6 +80,35 @@ class FrequenciaDisciplina {
     }
 
     /**
+     * Frequência de vários alunos no ano, numa única consulta.
+     * @return array aluno_id => (cod_disciplina => linha)
+     */
+    public function getPorAlunos(array $aluno_ids, $ano) {
+        $aluno_ids = array_values(array_unique(array_filter(array_map('intval', $aluno_ids))));
+        if (empty($aluno_ids)) {
+            return [];
+        }
+        $query = "SELECT fd.aluno_id, fd.cod_disciplina, fd.disciplina_nome, fd.aulas, fd.faltas,
+                         fd.percentual_frequencia, fd.atualizado_em,
+                         ROUND(fd.faltas * 100 / fd.aulas, 1) AS percentual
+                  FROM frequencia_disciplina fd
+                  WHERE fd.ano = ?
+                    AND fd.aulas > 0
+                    AND fd.aluno_id IN (" . implode(',', array_fill(0, count($aluno_ids), '?')) . ")";
+        try {
+            $stmt = $this->conn->prepare($query);
+            $stmt->execute(array_merge([(int) $ano], $aluno_ids));
+            $por_aluno = [];
+            foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $linha) {
+                $por_aluno[(int) $linha['aluno_id']][$linha['cod_disciplina']] = $linha;
+            }
+            return $por_aluno;
+        } catch (PDOException $e) {
+            return [];
+        }
+    }
+
+    /**
      * Disciplinas do aluno no ano, maior percentual de faltas primeiro.
      * Sem a tabela (coleta ainda não rodou), devolve [].
      */

@@ -493,6 +493,19 @@ body {
     background: #eef7f2;
 }
 
+.boletim-grupo-titulo {
+    padding-bottom: 0.35rem;
+    border-bottom: 2px solid #dee2e6;
+}
+
+.boletim-tabela {
+    font-size: 0.9rem;
+}
+
+.boletim-tabela td:first-child {
+    min-width: 200px;
+}
+
 @media (max-width: 767.98px) {
     .main-content {
         padding-top: 60px;
