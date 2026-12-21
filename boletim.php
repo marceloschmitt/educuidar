@@ -15,6 +15,14 @@ if (!($user->isAdmin() || $user->isNivel0() || $user->isNivel1() || $user->isNiv
     exit;
 }
 
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'atualizar_notas') {
+    $_SESSION['boletim_atualizacao'] = boletimAtualizarNotas();
+    header('Location: boletim.php' . (($_SERVER['QUERY_STRING'] ?? '') !== '' ? '?' . $_SERVER['QUERY_STRING'] : ''));
+    exit;
+}
+$atualizacao = $_SESSION['boletim_atualizacao'] ?? null;
+unset($_SESSION['boletim_atualizacao']);
+
 $ano = (int) (new Configuracao($db))->getAnoCorrente();
 $escopo_turmas = escopoTurmaIdsDoUsuario($user, $db);
 $turmas = (new Turma($db))->getTurmasPorAnoCorrente($ano, $escopo_turmas);
@@ -43,6 +51,7 @@ $notas = (new NotaDisciplina($db))->getPorAlunos($aluno_ids, $ano);
 $grupos = [];
 $nao_consolidados = [];
 $atualizado_em = null;
+$notas_atualizadas_em = null;
 foreach ($alunos as $a) {
     $chave = $agrupar === 'curso' ? 'c' . $a['curso_id'] : 't' . $a['turma_id'];
     if (!isset($grupos[$chave])) {
@@ -60,6 +69,9 @@ foreach ($alunos as $a) {
         $n = $notas_aluno[$codigo] ?? null;
         if ($f && ($atualizado_em === null || $f['atualizado_em'] > $atualizado_em)) {
             $atualizado_em = $f['atualizado_em'];
+        }
+        if ($n && ($notas_atualizadas_em === null || $n['atualizado_em'] > $notas_atualizadas_em)) {
+            $notas_atualizadas_em = $n['atualizado_em'];
         }
         $disciplinas[] = [
             'nome' => FrequenciaDisciplina::nomeLegivel($f['disciplina_nome'] ?? $n['disciplina_nome']),
@@ -116,6 +128,48 @@ usort($nao_consolidados, function ($x, $y) {
 $media = NotaDisciplina::MEDIA_APROVACAO;
 $media_exame = NotaDisciplina::MEDIA_APROVACAO_EXAME;
 $limite_faltas = FrequenciaDisciplina::LIMITE_FALTAS;
+
+/**
+ * Roda python/notas_disciplinas.py (uma consulta ao SIGAA para todos os alunos).
+ * @return array{ok: bool, mensagem: string, detalhe: string}
+ */
+function boletimAtualizarNotas() {
+    if (!function_exists('proc_open')) {
+        return ['ok' => false, 'mensagem' => 'O PHP deste servidor não permite executar scripts (proc_open desabilitado).', 'detalhe' => ''];
+    }
+    $python = 'python3';
+    // No macOS, /usr/bin/python3 é o atalho do Xcode, sem as bibliotecas da coleta.
+    $candidatos = PHP_OS_FAMILY === 'Darwin'
+        ? ['/opt/homebrew/bin/python3', '/usr/local/bin/python3', '/usr/bin/python3']
+        : ['/usr/bin/python3', '/usr/local/bin/python3'];
+    foreach ($candidatos as $caminho) {
+        if (is_executable($caminho)) {
+            $python = $caminho;
+            break;
+        }
+    }
+    $dir_python = realpath(__DIR__ . '/python');
+    set_time_limit(300);
+    $processo = proc_open(
+        [$python, $dir_python . '/notas_disciplinas.py'],
+        [1 => ['pipe', 'w'], 2 => ['pipe', 'w']],
+        $pipes,
+        $dir_python,
+        array_merge(getenv() ?: [], ['PYTHONIOENCODING' => 'utf-8'])
+    );
+    if (!is_resource($processo)) {
+        return ['ok' => false, 'mensagem' => 'Não foi possível iniciar notas_disciplinas.py.', 'detalhe' => ''];
+    }
+    $saida = trim((string) stream_get_contents($pipes[1]));
+    $erros = trim((string) stream_get_contents($pipes[2]));
+    fclose($pipes[1]);
+    fclose($pipes[2]);
+    if (proc_close($processo) === 0) {
+        return ['ok' => true, 'mensagem' => 'Notas atualizadas com o SIGAA.', 'detalhe' => $saida];
+    }
+    $linhas = preg_split('/\R/', $erros !== '' ? $erros : $saida);
+    return ['ok' => false, 'mensagem' => 'Não foi possível atualizar as notas; o boletim continua com os dados anteriores.', 'detalhe' => (string) end($linhas)];
+}
 
 /** Minúsculas e sem acento, para "Ágata" ficar entre "Adriana" e "Bruno". */
 function boletimChaveOrdem($texto) {
@@ -197,11 +251,30 @@ require __DIR__ . '/includes/header.php';
 <div class="card mb-3 no-print">
     <div class="card-header d-flex justify-content-between align-items-center flex-wrap gap-2">
         <h5 class="mb-0"><i class="bi bi-journal-text"></i> Boletim <?php echo $ano; ?></h5>
-        <button type="button" class="btn btn-outline-secondary btn-sm" onclick="window.print()">
-            <i class="bi bi-printer"></i> Imprimir
-        </button>
+        <div class="d-flex gap-2">
+            <form method="POST" id="boletimAtualizar">
+                <input type="hidden" name="action" value="atualizar_notas">
+                <button type="submit" class="btn btn-outline-primary btn-sm"
+                        title="Busca agora no SIGAA as notas, os exames e a situação dos diários. A frequência é atualizada pela coleta automática.">
+                    <i class="bi bi-arrow-repeat"></i> Atualizar notas
+                </button>
+            </form>
+            <button type="button" class="btn btn-outline-secondary btn-sm" onclick="window.print()">
+                <i class="bi bi-printer"></i> Imprimir
+            </button>
+        </div>
     </div>
     <div class="card-body">
+        <?php if ($atualizacao): ?>
+        <div class="alert <?php echo $atualizacao['ok'] ? 'alert-success' : 'alert-danger'; ?> alert-dismissible fade show small" role="alert">
+            <i class="bi <?php echo $atualizacao['ok'] ? 'bi-check-circle' : 'bi-exclamation-triangle'; ?>"></i>
+            <?php echo htmlspecialchars($atualizacao['mensagem']); ?>
+            <?php if ($atualizacao['detalhe'] !== ''): ?>
+            <div class="text-muted mt-1"><?php echo htmlspecialchars($atualizacao['detalhe']); ?></div>
+            <?php endif; ?>
+            <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Fechar"></button>
+        </div>
+        <?php endif; ?>
         <form method="GET" class="row g-2 align-items-end" id="boletimFiltros">
             <div class="col-md-4">
                 <label for="curso_id" class="form-label small mb-1">Curso</label>
@@ -241,7 +314,12 @@ require __DIR__ . '/includes/header.php';
             <input type="search" class="form-control form-control-sm" id="boletimBusca" placeholder="Buscar aluno pelo nome">
         </div>
         <p class="small text-muted mb-0 mt-2">
-            Notas e frequência segundo o SIGAA<?php echo $atualizado_em ? ' (atualizado em ' . date('d/m/Y', strtotime($atualizado_em)) . ')' : ''; ?>.
+            Notas e frequência segundo o SIGAA<?php
+            $datas = array_filter([
+                $notas_atualizadas_em ? 'notas em ' . date('d/m/Y \à\s H:i', strtotime($notas_atualizadas_em)) : '',
+                $atualizado_em ? 'frequência em ' . date('d/m/Y', strtotime($atualizado_em)) : '',
+            ]);
+            echo $datas ? ' (atualizadas: ' . implode('; ', $datas) . ')' : ''; ?>.
             Em cada trimestre vale a maior nota entre a do trimestre e a da recuperação (<sup>R</sup> quando a recuperação
             foi maior; passe o mouse para ver as duas).
             Passa sem exame com média dos trimestres a partir de <?php echo $media; ?>; abaixo disso vai para o exame, e a média
@@ -437,6 +515,15 @@ require __DIR__ . '/includes/header.php';
             el.classList.add('boletim-dica');
             bootstrap.Tooltip.getOrCreateInstance(el, { container: 'body', delay: { show: 80, hide: 50 } });
         });
+        bootstrap.Tooltip.getOrCreateInstance(document.querySelector('#boletimAtualizar button'), { container: 'body' });
+    });
+
+    document.getElementById('boletimAtualizar').addEventListener('submit', function (e) {
+        var botao = e.target.querySelector('button');
+        var dica = window.bootstrap && bootstrap.Tooltip.getInstance(botao);
+        if (dica) dica.hide();
+        botao.disabled = true;
+        botao.innerHTML = '<span class="spinner-border spinner-border-sm"></span> Atualizando…';
     });
 
     var busca = document.getElementById('boletimBusca');
