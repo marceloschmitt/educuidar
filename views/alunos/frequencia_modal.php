@@ -101,14 +101,20 @@
             Retido: ['text-bg-warning', 'Passou nesta disciplina, mas repete o ano'],
             Exame: ['text-bg-danger', 'Aguardando o exame final']
         };
+        var naoConsolidado = {
+            Aprovado: 'text-success-emphasis', Reprovado: 'text-danger-emphasis',
+            Retido: 'text-warning-emphasis', Exame: 'text-danger-emphasis'
+        };
         var badge = badges[n.situacao_texto];
         if (badge) {
-            final += ' <span class="badge ' + badge[0] + '"' + (badge[1] ? ' title="' + badge[1] + '"' : '') + '>'
+            var classe = badge[0];
+            var title = badge[1];
+            if (n.nao_consolidada) {
+                classe = 'freq-nao-consolidado ' + naoConsolidado[n.situacao_texto];
+                title = (title ? title + '. ' : '') + 'Diário ainda não consolidado no SIGAA: a situação final pode mudar';
+            }
+            final += ' <span class="badge ' + classe + '"' + (title ? ' title="' + title + '"' : '') + '>'
                 + escapar(n.situacao_texto) + '</span>';
-        }
-        if (n.nao_consolidada) {
-            final += ' <span class="badge text-bg-light border text-secondary fw-normal"'
-                + ' title="Diário ainda não consolidado no SIGAA: a situação final pode mudar">não consolidado</span>';
         }
         return '<div class="freq-notas small d-flex flex-wrap align-items-center column-gap-3 row-gap-1 mt-1">'
             + partes.map(function (p) { return '<span class="text-nowrap">' + p + '</span>'; }).join('')

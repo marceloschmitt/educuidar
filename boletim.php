@@ -262,7 +262,8 @@ require __DIR__ . '/includes/header.php';
 <?php if ($nao_consolidados): ?>
 <div class="alert alert-warning small no-print">
     <strong><i class="bi bi-exclamation-triangle"></i> Diários ainda não consolidados no SIGAA</strong>
-    <span class="text-muted">(as três notas lançadas, mas alunos ainda com matrícula "Matriculado"; a situação final pode mudar)</span>
+    <span class="text-muted">(as três notas lançadas, mas alunos ainda com matrícula "Matriculado"; a situação final pode mudar
+        e aparece com <span class="boletim-nao-consolidado-legenda">fundo amarelo</span>)</span>
     <ul class="mb-0 mt-1">
         <?php foreach ($nao_consolidados as $diario): ?>
         <li>
@@ -379,16 +380,22 @@ require __DIR__ . '/includes/header.php';
                             <span class="text-muted">—</span>
                             <?php endif; ?>
                         </td>
-                        <td class="pe-3 small <?php echo boletimClasseSituacao($situacao); ?>">
-                            <?php if ($situacao === 'Retido'): ?>
-                            <span title="Passou nesta disciplina, mas repete o ano<?php echo $aluno['reprovado_falta'] ? ' por falta' : ' pelas reprovações nas outras'; ?>.">Retido</span>
-                            <?php elseif ($situacao === 'Exame'): ?>
-                            <span title="Aguardando o exame final">Exame</span>
+                        <?php
+                        $explicacoes = [
+                            'Retido' => 'Passou nesta disciplina, mas repete o ano' . ($aluno['reprovado_falta'] ? ' por falta.' : ' pelas reprovações nas outras.'),
+                            'Exame' => 'Aguardando o exame final.',
+                        ];
+                        $nao_consolidada = $n && $n['nao_consolidada'];
+                        $explicacao = trim(($explicacoes[$situacao] ?? '')
+                            . ($nao_consolidada ? ' Diário ainda não consolidado no SIGAA: a situação final pode mudar.' : ''));
+                        ?>
+                        <td class="pe-3 small <?php echo boletimClasseSituacao($situacao); ?><?php echo $nao_consolidada ? ' boletim-nao-consolidado' : ''; ?>">
+                            <?php if ($situacao === ''): ?>
+                            <span class="text-muted">—</span>
+                            <?php elseif ($explicacao !== ''): ?>
+                            <span title="<?php echo htmlspecialchars($explicacao); ?>"><?php echo $situacao; ?></span>
                             <?php else: ?>
-                            <?php echo $situacao !== '' ? $situacao : '<span class="text-muted">—</span>'; ?>
-                            <?php endif; ?>
-                            <?php if ($n && $n['nao_consolidada']): ?>
-                            <span class="badge text-bg-light border text-secondary fw-normal ms-1" title="Diário ainda não consolidado no SIGAA: a situação final pode mudar">não consolidado</span>
+                            <?php echo $situacao; ?>
                             <?php endif; ?>
                         </td>
                     </tr>

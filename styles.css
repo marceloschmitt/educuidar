@@ -536,6 +536,21 @@ body {
     --bs-table-bg: #f6d9d9;
 }
 
+.boletim-tabela td.boletim-nao-consolidado {
+    --bs-table-bg: #fff3cd;
+}
+
+.boletim-nao-consolidado-legenda {
+    padding: 0 0.3rem;
+    border-radius: 0.2rem;
+    background-color: #fff3cd;
+}
+
+.freq-nao-consolidado {
+    background-color: #fff3cd;
+    border: 1px solid #ffda6a;
+}
+
 .boletim-repete-ano-legenda {
     padding: 0 0.3rem;
     border-radius: 0.2rem;
