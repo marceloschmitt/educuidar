@@ -79,7 +79,9 @@ class NotaDisciplina {
      * resultado vem só das notas, sem a situação do SIGAA: no integrado a reprovação por falta é pela
      * frequência geral (situacaoAluno), não por disciplina. 'aprovado', 'reprovado', 'exame' (aguardando
      * o exame) ou null enquanto faltam trimestres. Sem exame com a disciplina já fechada no SIGAA, reprovado.
-     * @return array{trimestres: array, exame: ?float, exame_necessario: ?float, media_trimestres: ?float, trimestres_completos: bool, media_final: ?float, situacao: ?string, resultado: ?string, reprovado: bool, aprovado: ?bool}
+     * nao_consolidada: três trimestres lançados e a matrícula ainda MATRICULADO, sinal de que o diário não foi
+     * consolidado (o SIGAA não informa a consolidação diretamente).
+     * @return array{trimestres: array, exame: ?float, exame_necessario: ?float, media_trimestres: ?float, trimestres_completos: bool, media_final: ?float, situacao: ?string, nao_consolidada: bool, resultado: ?string, reprovado: bool, aprovado: ?bool}
      */
     public static function resumo(array $linha) {
         $trimestres = [];
@@ -121,6 +123,7 @@ class NotaDisciplina {
             'trimestres_completos' => $completos,
             'media_final' => $media_final,
             'situacao' => $linha['situacao'] ?? null,
+            'nao_consolidada' => $completos && !$fechada,
             'resultado' => $resultado,
             'reprovado' => $resultado === 'reprovado',
             'aprovado' => $resultado === 'aprovado' ? true : ($resultado === 'reprovado' ? false : null),

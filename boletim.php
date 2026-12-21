@@ -41,6 +41,7 @@ $frequencias = (new FrequenciaDisciplina($db))->getPorAlunos($aluno_ids, $ano);
 $notas = (new NotaDisciplina($db))->getPorAlunos($aluno_ids, $ano);
 
 $grupos = [];
+$nao_consolidados = [];
 $atualizado_em = null;
 foreach ($alunos as $a) {
     $chave = $agrupar === 'curso' ? 'c' . $a['curso_id'] : 't' . $a['turma_id'];
@@ -69,6 +70,24 @@ foreach ($alunos as $a) {
     usort($disciplinas, function ($x, $y) {
         return strcmp(boletimChaveOrdem($x['nome']), boletimChaveOrdem($y['nome']));
     });
+    foreach ($disciplinas as $d) {
+        if (!$d['notas'] || !$d['notas']['trimestres_completos']) {
+            continue;
+        }
+        $chave_diario = $a['turma_id'] . '|' . $d['nome'];
+        if (!isset($nao_consolidados[$chave_diario])) {
+            $nao_consolidados[$chave_diario] = [
+                'disciplina' => $d['nome'],
+                'turma' => $a['curso_nome'] . ' - ' . (int) $a['ano_curso'] . 'º ano',
+                'abertos' => 0,
+                'total' => 0,
+            ];
+        }
+        $nao_consolidados[$chave_diario]['total']++;
+        if ($d['notas']['nao_consolidada']) {
+            $nao_consolidados[$chave_diario]['abertos']++;
+        }
+    }
 
     $nome = trim((string) ($a['nome_social'] ?? '')) !== '' ? $a['nome_social'] : $a['nome'];
     $geral = FrequenciaDisciplina::resumoGeral(array_values($freq_aluno));
@@ -86,6 +105,13 @@ foreach ($grupos as &$grupo) {
     });
 }
 unset($grupo);
+
+$nao_consolidados = array_filter($nao_consolidados, function ($diario) {
+    return $diario['abertos'] > 0;
+});
+usort($nao_consolidados, function ($x, $y) {
+    return strcmp(boletimChaveOrdem($x['turma'] . ' ' . $x['disciplina']), boletimChaveOrdem($y['turma'] . ' ' . $y['disciplina']));
+});
 
 $media = NotaDisciplina::MEDIA_APROVACAO;
 $media_exame = NotaDisciplina::MEDIA_APROVACAO_EXAME;
@@ -233,6 +259,25 @@ require __DIR__ . '/includes/header.php';
     </div>
 </div>
 
+<?php if ($nao_consolidados): ?>
+<div class="alert alert-warning small no-print">
+    <strong><i class="bi bi-exclamation-triangle"></i> Diários ainda não consolidados no SIGAA</strong>
+    <span class="text-muted">(as três notas lançadas, mas alunos ainda com matrícula "Matriculado"; a situação final pode mudar)</span>
+    <ul class="mb-0 mt-1">
+        <?php foreach ($nao_consolidados as $diario): ?>
+        <li>
+            <?php echo htmlspecialchars($diario['disciplina']); ?> · <?php echo htmlspecialchars($diario['turma']); ?>
+            <span class="text-muted">—
+                <?php echo $diario['abertos'] === $diario['total']
+                    ? 'nenhum aluno consolidado'
+                    : $diario['abertos'] . ' de ' . $diario['total'] . ' alunos em aberto (consolidação parcial)'; ?>
+            </span>
+        </li>
+        <?php endforeach; ?>
+    </ul>
+</div>
+<?php endif; ?>
+
 <div class="printable-header d-none">
     <h4>Boletim <?php echo $ano; ?></h4>
     <p>Notas e frequência segundo o SIGAA<?php echo $atualizado_em ? ', atualizado em ' . date('d/m/Y', strtotime($atualizado_em)) : ''; ?>.</p>
@@ -341,6 +386,9 @@ require __DIR__ . '/includes/header.php';
                             <span title="Aguardando o exame final">Exame</span>
                             <?php else: ?>
                             <?php echo $situacao !== '' ? $situacao : '<span class="text-muted">—</span>'; ?>
+                            <?php endif; ?>
+                            <?php if ($n && $n['nao_consolidada']): ?>
+                            <span class="badge text-bg-light border text-secondary fw-normal ms-1" title="Diário ainda não consolidado no SIGAA: a situação final pode mudar">não consolidado</span>
                             <?php endif; ?>
                         </td>
                     </tr>

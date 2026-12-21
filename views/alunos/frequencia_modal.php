@@ -106,6 +106,10 @@
             final += ' <span class="badge ' + badge[0] + '"' + (badge[1] ? ' title="' + badge[1] + '"' : '') + '>'
                 + escapar(n.situacao_texto) + '</span>';
         }
+        if (n.nao_consolidada) {
+            final += ' <span class="badge text-bg-light border text-secondary fw-normal"'
+                + ' title="Diário ainda não consolidado no SIGAA: a situação final pode mudar">não consolidado</span>';
+        }
         return '<div class="freq-notas small d-flex flex-wrap align-items-center column-gap-3 row-gap-1 mt-1">'
             + partes.map(function (p) { return '<span class="text-nowrap">' + p + '</span>'; }).join('')
             + (final ? '<span class="ms-auto">' + final + '</span>' : '')
